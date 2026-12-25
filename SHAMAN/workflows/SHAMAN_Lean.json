@@ -1,0 +1,2299 @@
+{
+  "name": "SHAMAN",
+  "nodes": [
+    {
+      "id": "0000007f-0000-4000-a000-00000000007f",
+      "name": "ARBW: Article List",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2400,
+        -480
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "LRNQViszIVlqHhWR"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## SHAMAN\n本番。前の本番を 40 ノード以内に組み直したもの（generate_workflows_lean.py、DOCS/SHAMAN_LEAN.md）。\n各工程のコードは前の本番と同じ。組み方だけが違う。\n\nLLM: Build → HTTP → LLM: Parse を工程ごとに回す。分岐は Route に集める。\nAPI使用量は記事の終わりに 1 回で書く。",
+        "height": 220,
+        "width": 640,
+        "color": 7
+      },
+      "id": "00000080-0000-4000-a000-000000000080",
+      "name": "WF README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -20,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "blog-pipeline-upload",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "00000081-0000-4000-a000-000000000081",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "blog-pipeline-upload",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__ENV:SHAMAN_RUN_WEBHOOK_CREDENTIAL_ID__",
+          "name": "SHAMAN / Run Webhook"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 6 * * *"
+            }
+          ]
+        }
+      },
+      "id": "00000082-0000-4000-a000-000000000082",
+      "name": "Daily Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "__ENV:SHAMAN_QUEUE_SPREADSHEET_ID__",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "記事キュー",
+          "mode": "name"
+        },
+        "options": {
+          "dataLocationOnSheet": {
+            "values": {
+              "rangeDefinition": "specifyRange",
+              "headerRow": 3,
+              "firstDataRow": 4
+            }
+          }
+        }
+      },
+      "id": "00000083-0000-4000-a000-000000000083",
+      "name": "Queue: Read",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        200,
+        400
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "__ENV:SHAMAN_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google / Sheets"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "__ENV:SHAMAN_QUEUE_SPREADSHEET_ID__",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "サイト登録",
+          "mode": "name"
+        },
+        "options": {
+          "dataLocationOnSheet": {
+            "values": {
+              "rangeDefinition": "specifyRange",
+              "headerRow": 1,
+              "firstDataRow": 2
+            }
+          }
+        }
+      },
+      "id": "00000084-0000-4000-a000-000000000084",
+      "name": "Sites: Read Registry",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        400,
+        400
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "__ENV:SHAMAN_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google / Sheets"
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// SHAMAN_NO_SILENT_STOP：出力が 0 件なら例外にする（n8n が黙って止まり、Succeeded になるのを防ぐ）\nconst __shamanOut = await (async () => {\nconst items = $input.all();\n\n// 本番の各工程のコードを、そのまま関数として呼ぶための準備。\n// $input と $ を引数で差し替える。本番のノード名で読むと、このコピーで同じ役目をするノードを読む（__NODE_MAP）。\nconst __NODE_MAP = {\"Build P1 Request\": [\"LLM: Build\", 0], \"Build P2 Request\": [\"LLM: Build\", 0], \"Build P3 Request\": [\"LLM: Build\", 0], \"Build P4 Request\": [\"LLM: Build\", 0], \"Build P5 Request\": [\"LLM: Build\", 0], \"Build Section Analysis Request\": [\"LLM: Build\", 0], \"Build Image Requests\": [\"LLM: Build\", 0], \"P6: Retry Wait\": [\"LLM: Wait\", 0], \"P6: Images Ready\": [\"LLM: Parse\", 0], \"Read Reference Images\": [\"P6: References\", 0], \"Build WP Post\": [\"Route\", 9]};\nfunction __input(list) {\n  return { all: () => list, first: () => list[0], last: () => list[list.length - 1], item: list[0] };\n}\nfunction __ref(name) {\n  const m = __NODE_MAP[name];\n  if (!m) return $(name);\n  const node = $(m[0]), out = m[1];\n  return {\n    get isExecuted() { return node.isExecuted; },\n    first: (o, r) => node.first(out, r === undefined ? -1 : r),\n    all: (o, r) => node.all(out, r === undefined ? -1 : r),\n  };\n}\nfunction __fail(data, e) {\n  const msg = String((e && e.message) || e);\n  return { json: Object.assign({}, data, { route: 'fail', fatalError: msg }) };\n}\n\nasync function f_Queue__Parse($input, $) {\nconst items = $input.all();\n// rowIndex はスプレッドシートの実際の行番号（row_number）。書き戻しの照合に使う。\nvar SITES = {\"site-a.example\": {\"WP_URL\": \"https://site-a.example\", \"SITENAME\": \"サンプルサイトA\", \"AUTHOR\": \"サンプル筆者\", \"BASEURL\": \"site-a.example\"}, \"site-b.example\": {\"WP_URL\": \"https://site-b.example\", \"BASEURL\": \"site-b.example\"}};\n// サイト登録シートのSITE_IDのみを受付する。Credentialの内部エラーに依存しない。\nvar registry = new Set(items.map(it => String((it.json || {}).SITE_ID || '').trim().toLowerCase()).filter(Boolean));\nif (!registry.size) throw new Error('WP_SITE_REGISTRY_EMPTY: サイト登録シートが空です');\nvar queue = $('Queue: Read').all();\nvar parsed = queue\n  .map(function(it) { return it.json || {}; })\n  .filter(function(r) {\n    return r.row_number != null && Object.keys(r).some(function(k) {\n      return k !== 'row_number' && r[k] !== null && r[k] !== undefined && r[k] !== '';\n    });\n  })\n  .map(function(r) {\n    var obj = Object.assign({}, r);\n    var row = Number(obj.row_number);\n    delete obj.row_number;\n    var siteId = String(obj['SITE_ID\\n（必須）\\nサイト識別子'] || '').trim().toLowerCase();\n// 未登録サイトはドメインから URL を決める。URLをサイト設定から転送しない（認証情報の送信先固定）。\n    var isDomain = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(siteId);\n    var overrides = Object.prototype.hasOwnProperty.call(SITES, siteId) ? SITES[siteId] : {};\n    var siteConfig = isDomain && registry.has(siteId) ? Object.assign({}, overrides, { WP_URL: 'https://' + siteId }) : null;\n    return { json: { ...obj, siteId: siteId, siteConfig: siteConfig, rowIndex: row } };\n  });\nif (parsed.length === 0 && $('Daily Schedule').isExecuted === true)\n  return [{ json: { shamanScheduledNoWork: true } }];\nreturn parsed;\n}\nasync function f_Filter_Rows($input, $) {\nconst items = $input.all();\nvar RECOVER = (function() {\n  try { var b = $('Webhook').first().json.body || {}; var id = String((b.recover || {}).executionId || ''); return /^\\d+$/.test(id) ? id : null; }\n  catch (e) { return null; }\n})();\nfunction recoverable(r) {\n  return RECOVER !== null && String(r['STATUS\\n【自動】'] || '') === '処理中'\n    && String(r['実行ID\\n【自動】'] || '') === RECOVER && String(r['WP_POST_ID\\n【自動】'] || '').trim() === '';\n}\n// 再開のときは、再開の対象の行だけ。ほかの「待機中」「画像エラー」の行は、この実行では処理しない（PR #90 レビュー B1）。\nfunction claimable(r) {\n  if (RECOVER !== null) return recoverable(r);\n  var st = String(r['STATUS\\n【自動】'] || '');\n  return st === '待機中' || st === '画像エラー';\n}\n// Pass rows with valid SITE_ID, STATUS=待機中 or 画像エラー (or the recovered row), and non-empty KEYWORD\nvar passed = [];\nvar skipped = [];\nfor (var i = 0; i < items.length; i++) {\n  var row = items[i].json;\n  var status = String(row['STATUS\\n【自動】'] || '');\n  var keyword = String(row['KEYWORD\\n（必須）\\nフォーカスキーワード'] || '').trim();\n  var reason = null;\n  if (!row.siteConfig) {\n    reason = row.siteId ? 'SITE_ID \"' + row.siteId + '\" はサイト登録シートに未登録、またはドメイン名が不正です' : 'SITE_IDが空';\n  } else if (!claimable(row)) {\n    reason = RECOVER !== null ? '再開の対象（STATUS=処理中・実行ID ' + RECOVER + '・WP_POST_ID 空）ではない'\n      : 'STATUS=\"' + status + '\"（待機中/画像エラー 以外）';\n  } else if (keyword === '') {\n    reason = 'KEYWORDが空';\n  }\n  if (reason) {\n    skipped.push('行' + row.rowIndex + ': ' + reason);\n  } else {\n    passed.push(items[i]);\n  }\n}\nvar scheduled = $('Daily Schedule').isExecuted === true;\nif (scheduled && passed.length === 0) return [{ json: { shamanScheduledNoWork: true } }];\nif (scheduled) passed = passed.slice(0, 1);\nif (passed.length === 0) {\n  var msg = '❌ Filter Rows: 処理対象が0件\\n'\n    + '読み取り行数: ' + items.length\n    + (skipped.length > 0 ? '\\n\\nスキップ理由:\\n' + skipped.join('\\n') : '');\n  // Discord には、Error Trigger → Discord: Notify Error がこのエラー文を送る。\n  throw new Error(msg);\n}\nif (skipped.length > 0) {\n  skipped.forEach(function(s) { console.warn('[SKIP] ' + s); });\n}\nreturn passed;\n}\n\nasync function f_Map_Variables($input, $) {\nconst items = $input.all();\nvar item = items[0].json;\nvar sc = item.siteConfig || {};\nreturn [{ json: {\n  KEYWORD: item['KEYWORD\\n（必須）\\nフォーカスキーワード'] || '',\n  OPTION1: item['OPTION1\\n（必須）\\n記事の結論・スタンス'] || '',\n  AUTHOR: item['AUTHOR\\n（省略可）\\n執筆者名'] || sc.AUTHOR || '',\n  SITENAME: item['SITENAME\\n（省略可）\\nサイト名'] || sc.SITENAME || '',\n  BASEURL: item['BASEURL\\n（省略可）\\nサイトURL'] || sc.BASEURL || '',\n  FIRSTPERSON: item['FIRSTPERSON\\n（省略可）\\n一人称'] || sc.FIRSTPERSON || '',\n  IMAGE_TRIGGER: String(item['IMAGE_TRIGGER\\n（省略可）\\nTRUE/FALSE'] || 'FALSE').toUpperCase(),\n  STATUS: String(item['STATUS\\n【自動】'] || ''),\n  siteId: item.siteId || '',\n  wpUrl: 'https://' + item.siteId,\n  imgFolder: String(sc.IMG_FOLDER || item.siteId || ''),\n  imgFolderId: ({\"site-a.example\": \"REPLACE_WITH_IMAGE_FOLDER_ID_A\", \"site-b.example\": \"REPLACE_WITH_IMAGE_FOLDER_ID_B\"})[String(item.siteId || '')] || '',\n  metaKey: sc.META_KEY || 'st_description',\n  MODEL_PRO: \"gemini-3.1-pro-preview\",\n  MODEL_FLASH_LITE: \"gemini-3.1-flash-lite\",\n  MODEL_OUTLINE: \"gemini-3.5-flash-lite\",\n  MODEL_SECTION_ANALYSIS: \"gemini-3.8-flash\",\n  MODEL_IMAGE: \"gemini-3.1-flash-image-preview\",\n  MODEL_IMAGE_OPENAI: \"gpt-image-2\",\n  IMAGE_PROVIDER: \"openai\",\n  IMAGE_QUALITY: \"medium\",\n  MODEL_P3: \"gpt-6.2-sol\",\n  MODEL_CLAUDE: \"gemini-4-neon\",\n  pipelineStartedAt: new Date().toISOString(),\n  rowIndex: item.rowIndex ?? null\n} }];\n}\n\nasync function externalPick(registryItems) {\n  const requests = $('R3: Input').all(0, -1);\n  const req = requests.length === 1 ? (requests[0].json || {}) : {};\n  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\n  const requestId = typeof req.requestId === 'string' && uuid.test(req.requestId) ? req.requestId : null;\n  function reject(reason) {\n    return [{ json: { route: 'externalResult', requestId, executionId: String($execution.id), ok: false,\n      stage: 'input', draftPostId: null, draftLink: null, quality: null, error: reason } }];\n  }\n  if (requests.length !== 1 || !requestId) return reject('R3_INVALID_REQUEST_ID');\n  const required = ['siteId', 'processType', 'keyword', 'option1', 'knowledge'];\n  if (required.some(k => typeof req[k] !== 'string' || !req[k].trim())) return reject('R3_REQUIRED_FIELD');\n  const siteId = req.siteId.trim().toLowerCase();\n  const isDomain = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(siteId);\n  if (registryItems.some(it => it.json && it.json.error)) return reject('R3_REGISTRY_READ_FAILED');\n  const registry = new Set(registryItems.map(it => String((it.json || {}).SITE_ID || '').trim().toLowerCase()).filter(Boolean));\n  if (!isDomain || !registry.has(siteId)) return reject('R3_SITE_NOT_REGISTERED');\n  if (!['new', 'rewrite'].includes(req.processType)) return reject('R3_INVALID_PROCESS_TYPE');\n  const rewrite = req.processType === 'rewrite';\n  if (rewrite ? !Number.isSafeInteger(req.targetWpPostId) || req.targetWpPostId <= 0\n              : req.targetWpPostId !== undefined && req.targetWpPostId !== null) return reject('R3_INVALID_TARGET');\n  if (rewrite && (typeof req.rewritePlan !== 'string' || !req.rewritePlan.trim())) return reject('R3_PLAN_REQUIRED');\n  if (!rewrite && req.rewritePlan !== undefined && req.rewritePlan !== null) return reject('R3_UNEXPECTED_PLAN');\n  for (const k of ['author', 'firstPerson']) {\n    if (req[k] !== undefined && (typeof req[k] !== 'string' || !req[k].trim())) return reject('R3_INVALID_OPTION');\n  }\n  if (req.imageTrigger !== undefined && typeof req.imageTrigger !== 'boolean'\n      && req.imageTrigger !== 'TRUE' && req.imageTrigger !== 'FALSE') return reject('R3_INVALID_IMAGE_TRIGGER');\n  if (rewrite && req.imageTrigger !== true && req.imageTrigger !== 'TRUE') return reject('R3_IMAGE_REQUIRED');\n  const requiredHeadings = ['メインキーワードと検索意図', '関連キーワード', '記事に使える具体的な事実',\n    '数値・製品仕様・固有名詞', '確認できなかった情報', '情報源'];\n  const headings = req.knowledge.split(/\\r?\\n/).filter(l => /^## /.test(l)).map(l => l.slice(3).trim());\n  if (requiredHeadings.some(h => headings.filter(x => x === h).length !== 1)\n      || requiredHeadings.some((h, i) => i && headings.indexOf(h) <= headings.indexOf(requiredHeadings[i - 1])))\n    return reject('R3_INVALID_KNOWLEDGE_HEADINGS');\n  const SITES = {\"site-a.example\": {\"WP_URL\": \"https://site-a.example\", \"SITENAME\": \"サンプルサイトA\", \"AUTHOR\": \"サンプル筆者\", \"BASEURL\": \"site-a.example\"}, \"site-b.example\": {\"WP_URL\": \"https://site-b.example\", \"BASEURL\": \"site-b.example\"}};\n  const overrides = Object.prototype.hasOwnProperty.call(SITES, siteId) ? SITES[siteId] : {};\n  const row = { siteId, siteConfig: Object.assign({}, overrides, { WP_URL: 'https://' + siteId }), rowIndex: null,\n    'KEYWORD\\n（必須）\\nフォーカスキーワード': req.keyword.trim(),\n    'OPTION1\\n（必須）\\n記事の結論・スタンス': req.option1,\n    'AUTHOR\\n（省略可）\\n執筆者名': req.author,\n    'FIRSTPERSON\\n（省略可）\\n一人称': req.firstPerson,\n    'IMAGE_TRIGGER\\n（省略可）\\nTRUE/FALSE': req.imageTrigger === true || req.imageTrigger === 'TRUE' ? 'TRUE' : 'FALSE' };\n  const mv = (await f_Map_Variables.call(this, __input([{ json: row }]), __ref))[0].json;\n  return [{ json: Object.assign({}, mv, { r3External: true, requestId, processType: req.processType,\n    targetWpPostId: rewrite ? req.targetWpPostId : null, rewritePlan: rewrite ? req.rewritePlan : '',\n    p1Knowledge: req.knowledge, p1ResearchStatus: '外部ナレッジ（RCAO）',\n    llmStep: 'P2', route: 'build', usageRows: [] }) }];\n}\nif ($('R3: Input').isExecuted === true) return await externalPick.call(this, items);\nif (items.some(it => it.json && it.json.error)) throw new Error('WP_SITE_REGISTRY_READ_FAILED');\nconst RUN_COL = \"実行ID\\n【自動】\";\n// 実行の結果（本番の Run Result と同じ形。Actions「SHAMAN | n8n Workflow実行」が Webhook の応答で読む）。\nfunction runResult() {\n  const items = $('Queue: Read').all(0, -1);\nvar RUN = String($execution.id);\nfunction col(r, name) { return String(r[name + '\\n【自動】'] == null ? '' : r[name + '\\n【自動】']); }\nvar rows = items.map(function(it) { return it.json || {}; })\n  .filter(function(r) { return col(r, '実行ID') === RUN; })\n  .map(function(r) { return { row: r.row_number, status: col(r, 'STATUS'), wpPostId: col(r, 'WP_POST_ID'),\n                              quality: col(r, 'QUALITY'), error: col(r, 'エラー内容').substring(0, 300) }; });\nvar ng = rows.filter(function(r) { return r.status !== '完了'; });\nvar reason = !rows.length ? 'この実行で処理したキューの行がありません'\n  : ng.length ? ng.length + ' / ' + rows.length + ' 行が完了していません' : '';\nreturn [{ json: { shamanRun: { ok: rows.length > 0 && ng.length === 0, workflow: 'production',\n  executionId: RUN, reason: reason, rows: rows } } }];\n}\nconst NO_WORK = [{ json: Object.assign({ shamanScheduledNoWork: true, route: 'queue' }, runResult()[0].json) }];\nconst handled = $('Discord: Notify Success').isExecuted === true;\nconst one = $('Webhook').isExecuted ? ($('Webhook').first().json.body || {}).productionOne : null;\nif (one != null && (typeof one !== 'object' || one.siteId !== 'site-a.example' || typeof one.keyword !== 'string' || !one.keyword.trim())) throw new Error('SHAMAN_RUN_NG: invalid productionOne');\nif (handled && one) return NO_WORK;\nif (handled && $('Daily Schedule').isExecuted === true) return NO_WORK;\nlet parsed = await f_Queue__Parse.call(this, __input(items), __ref);\nif (parsed.length === 1 && parsed[0].json.shamanScheduledNoWork) return NO_WORK;\nparsed = parsed.filter(it => String(it.json[RUN_COL] || '') !== String($execution.id));\nlet passed;\ntry {\n  passed = await f_Filter_Rows.call(this, __input(parsed), __ref);\n} catch (e) {\n  // 1 記事以上終えたあとで残りが無いのは、正常な終わり。最初から 0 件なら本番と同じく止める。\n  if (handled && String(e.message).indexOf('処理対象が0件') >= 0) return NO_WORK;\n  throw e;\n}\nif (one) {\n  passed = passed.filter(it => it.json.siteId === one.siteId && String(it.json['KEYWORD\\n（必須）\\nフォーカスキーワード'] || '').trim() === one.keyword && it.json['STATUS\\n【自動】'] === '待機中' && !it.json['WP_POST_ID\\n【自動】']);\n  if (passed.length !== 1) throw new Error('SHAMAN_RUN_NG: productionOne must identify exactly one new waiting article');\n}\nreturn passed.slice(0, 1).map(it => ({ json: Object.assign({}, it.json, { route: 'queue' }) }));\n})();\nif (__shamanOut == null || (Array.isArray(__shamanOut) && __shamanOut.length === 0)) {\n  throw new Error(\"SHAMAN_RUN_NG: 「Queue: Pick」の出力が 0 件です（ここで止まるので、実行を Error にする）\");\n}\nreturn __shamanOut;"
+      },
+      "id": "00000085-0000-4000-a000-000000000085",
+      "name": "Queue: Pick",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "shamanschedulednowork",
+              "leftValue": "={{ $json.shamanScheduledNoWork === true || $json.route === 'externalResult' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "00000086-0000-4000-a000-000000000086",
+      "name": "Daily: Idle?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        800,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "__ENV:SHAMAN_QUEUE_SPREADSHEET_ID__",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "記事キュー",
+          "mode": "name"
+        },
+        "options": {
+          "dataLocationOnSheet": {
+            "values": {
+              "rangeDefinition": "specifyRange",
+              "headerRow": 3,
+              "firstDataRow": 4
+            }
+          }
+        }
+      },
+      "id": "00000087-0000-4000-a000-000000000087",
+      "name": "Queue: Recheck",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1000,
+        400
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "__ENV:SHAMAN_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google / Sheets"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// SHAMAN_NO_SILENT_STOP：出力が 0 件なら例外にする（n8n が黙って止まり、Succeeded になるのを防ぐ）\nconst __shamanOut = await (async () => {\nconst items = $input.all();\n\n// 本番の各工程のコードを、そのまま関数として呼ぶための準備。\n// $input と $ を引数で差し替える。本番のノード名で読むと、このコピーで同じ役目をするノードを読む（__NODE_MAP）。\nconst __NODE_MAP = {\"Build P1 Request\": [\"LLM: Build\", 0], \"Build P2 Request\": [\"LLM: Build\", 0], \"Build P3 Request\": [\"LLM: Build\", 0], \"Build P4 Request\": [\"LLM: Build\", 0], \"Build P5 Request\": [\"LLM: Build\", 0], \"Build Section Analysis Request\": [\"LLM: Build\", 0], \"Build Image Requests\": [\"LLM: Build\", 0], \"P6: Retry Wait\": [\"LLM: Wait\", 0], \"P6: Images Ready\": [\"LLM: Parse\", 0], \"Read Reference Images\": [\"P6: References\", 0], \"Build WP Post\": [\"Route\", 9]};\nfunction __input(list) {\n  return { all: () => list, first: () => list[0], last: () => list[list.length - 1], item: list[0] };\n}\nfunction __ref(name) {\n  const m = __NODE_MAP[name];\n  if (!m) return $(name);\n  const node = $(m[0]), out = m[1];\n  return {\n    get isExecuted() { return node.isExecuted; },\n    first: (o, r) => node.first(out, r === undefined ? -1 : r),\n    all: (o, r) => node.all(out, r === undefined ? -1 : r),\n  };\n}\nfunction __fail(data, e) {\n  const msg = String((e && e.message) || e);\n  return { json: Object.assign({}, data, { route: 'fail', fatalError: msg }) };\n}\n\nasync function f_Map_Variables($input, $) {\nconst items = $input.all();\nvar item = items[0].json;\nvar sc = item.siteConfig || {};\nreturn [{ json: {\n  KEYWORD: item['KEYWORD\\n（必須）\\nフォーカスキーワード'] || '',\n  OPTION1: item['OPTION1\\n（必須）\\n記事の結論・スタンス'] || '',\n  AUTHOR: item['AUTHOR\\n（省略可）\\n執筆者名'] || sc.AUTHOR || '',\n  SITENAME: item['SITENAME\\n（省略可）\\nサイト名'] || sc.SITENAME || '',\n  BASEURL: item['BASEURL\\n（省略可）\\nサイトURL'] || sc.BASEURL || '',\n  FIRSTPERSON: item['FIRSTPERSON\\n（省略可）\\n一人称'] || sc.FIRSTPERSON || '',\n  IMAGE_TRIGGER: String(item['IMAGE_TRIGGER\\n（省略可）\\nTRUE/FALSE'] || 'FALSE').toUpperCase(),\n  STATUS: String(item['STATUS\\n【自動】'] || ''),\n  siteId: item.siteId || '',\n  wpUrl: 'https://' + item.siteId,\n  imgFolder: String(sc.IMG_FOLDER || item.siteId || ''),\n  imgFolderId: ({\"site-a.example\": \"REPLACE_WITH_IMAGE_FOLDER_ID_A\", \"site-b.example\": \"REPLACE_WITH_IMAGE_FOLDER_ID_B\"})[String(item.siteId || '')] || '',\n  metaKey: sc.META_KEY || 'st_description',\n  MODEL_PRO: \"gemini-3.1-pro-preview\",\n  MODEL_FLASH_LITE: \"gemini-3.1-flash-lite\",\n  MODEL_OUTLINE: \"gemini-3.5-flash-lite\",\n  MODEL_SECTION_ANALYSIS: \"gemini-3.8-flash\",\n  MODEL_IMAGE: \"gemini-3.1-flash-image-preview\",\n  MODEL_IMAGE_OPENAI: \"gpt-image-2\",\n  IMAGE_PROVIDER: \"openai\",\n  IMAGE_QUALITY: \"medium\",\n  MODEL_P3: \"gpt-6.2-sol\",\n  MODEL_CLAUDE: \"gemini-4-neon\",\n  pipelineStartedAt: new Date().toISOString(),\n  rowIndex: item.rowIndex ?? null\n} }];\n}\n\nasync function f_Queue__Check_Claim($input, $) {\nconst items = $input.all();\nvar SITE_COL = 'SITE_ID\\n（必須）\\nサイト識別子';\nvar KEY_COL = 'KEYWORD\\n（必須）\\nフォーカスキーワード';\nvar STATUS_COL = 'STATUS\\n【自動】';\nvar RUN_COL = '実行ID\\n【自動】';\nfunction queueRow(rowNumber) {\n  var found = items.map(function(it) { return it.json || {}; })\n    .filter(function(r) { return r.row_number != null && Number(r.row_number) === Number(rowNumber); });\n  if (found.length !== 1) throw new Error('キューの行 ' + rowNumber + ' が見つかりません');\n  return found[0];\n}\nfunction checkSameRow(r, mv) {\n  if (String(r[SITE_COL] || '').trim() !== String(mv.siteId || '').trim()\n      || String(r[KEY_COL] || '').trim() !== String(mv.KEYWORD || '').trim()) {\n    throw new Error('キューの行 ' + mv.rowIndex + ' の SITE_ID・KEYWORD が読み込み時と一致しません（照合の失敗）');\n  }\n}\nfunction isOurs(r) {\n  return String(r[STATUS_COL] || '') === '処理中' && String(r[RUN_COL] || '') === String($execution.id);\n}\nvar RECOVER = (function() {\n  try { var b = $('Webhook').first().json.body || {}; var id = String((b.recover || {}).executionId || ''); return /^\\d+$/.test(id) ? id : null; }\n  catch (e) { return null; }\n})();\nfunction recoverable(r) {\n  return RECOVER !== null && String(r['STATUS\\n【自動】'] || '') === '処理中'\n    && String(r['実行ID\\n【自動】'] || '') === RECOVER && String(r['WP_POST_ID\\n【自動】'] || '').trim() === '';\n}\n// 再開のときは、再開の対象の行だけ。ほかの「待機中」「画像エラー」の行は、この実行では処理しない（PR #90 レビュー B1）。\nfunction claimable(r) {\n  if (RECOVER !== null) return recoverable(r);\n  var st = String(r['STATUS\\n【自動】'] || '');\n  return st === '待機中' || st === '画像エラー';\n}\nvar mv = $('Map Variables').first().json;\nvar r = queueRow(mv.rowIndex);\ncheckSameRow(r, mv);\nvar status = String(r[STATUS_COL] || '');\nif (!claimable(r)) {\n  throw new Error('キューの行 ' + mv.rowIndex + ' は STATUS「' + status + '」のため処理しません（別の実行が処理中か、人が変えた）');\n}\nreturn [{ json: { row: mv.rowIndex, runId: String($execution.id), startedAt: mv.pipelineStartedAt } }];\n}\n\nconst picked = $('Queue: Pick').all(0, -1);\nconst mv = (await f_Map_Variables.call(this, __input(picked), __ref))[0].json;\n// 本番の Check Claim は、選んだ行を $('Map Variables') で読む。ここでは今作った mv を渡す。\nconst refs = (name) => name === 'Map Variables' ? { first: () => ({ json: mv }) } : $(name);\nawait f_Queue__Check_Claim.call(this, __input(items), refs);\n// 本番の照合は「今も確保できる STATUS か」だけを見る。ここでは選んだときの STATUS と完全に同じかも見る\n// （待機中 ⇄ 画像エラー の変化を通すと、古い STATUS で P1 からか途中保存からかを選んでしまう）。\nconst STATUS_COL = \"STATUS\\n【自動】\";\nconst fresh = items.map(it => it.json || {}).find(r => Number(r.row_number) === Number(mv.rowIndex)) || {};\nif (String(fresh[STATUS_COL] || '') !== String(mv.STATUS || '')) {\n  throw new Error('キューの行 ' + mv.rowIndex + ' の STATUS が、選んだとき（' + mv.STATUS + '）から「' + String(fresh[STATUS_COL] || '') + '」に変わりました（確保しない）');\n}\nreturn [{ json: mv }];\n})();\nif (__shamanOut == null || (Array.isArray(__shamanOut) && __shamanOut.length === 0)) {\n  throw new Error(\"SHAMAN_RUN_NG: 「Map Variables」の出力が 0 件です（ここで止まるので、実行を Error にする）\");\n}\nreturn __shamanOut;"
+      },
+      "id": "00000088-0000-4000-a000-000000000088",
+      "name": "Map Variables",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "__ENV:SHAMAN_QUEUE_SPREADSHEET_ID__",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "記事キュー",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "row_number": "={{ $json.rowIndex }}",
+            "STATUS\n【自動】": "処理中",
+            "実行ID\n【自動】": "={{ $execution.id }}",
+            "開始日時\n【自動】": "={{ $json.pipelineStartedAt }}"
+          },
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "STATUS\n【自動】",
+              "displayName": "STATUS\n【自動】",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "実行ID\n【自動】",
+              "displayName": "実行ID\n【自動】",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "開始日時\n【自動】",
+              "displayName": "開始日時\n【自動】",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "locationDefine": {
+            "values": {
+              "headerRow": 3,
+              "firstDataRow": 4
+            }
+          }
+        }
+      },
+      "id": "00000089-0000-4000-a000-000000000089",
+      "name": "Queue: Claim",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1400,
+        400
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "__ENV:SHAMAN_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google / Sheets"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// SHAMAN_NO_SILENT_STOP：出力が 0 件なら例外にする（n8n が黙って止まり、Succeeded になるのを防ぐ）\nconst __shamanOut = await (async () => {\nconst items = $input.all();\nawait (async () => {\nconst items = $input.all();\n// SHAMAN_SHEETS_UPDATE_CHECK：Queue: Claim が 1 行を書き込んだことを確かめる（0 件のまま止まらない）\nvar label = \"「Queue: Claim」\";\nvar suffix = '';\nvar failed = items.filter(function (it) { return it.json && it.json.error; });\nif (failed.length > 0) {\n  var e = failed[0].json.error;\n  throw new Error(('SHAMAN_RUN_NG: ' + label + 'に書き込めません: ' + String((e && e.message) || e)).substring(0, 500) + suffix);\n}\nvar written = items.filter(function (it) { return it.json && Object.keys(it.json).length > 0; });\nif (written.length !== 1) {\n  throw new Error('SHAMAN_RUN_NG: ' + label + 'で書き込めた行が ' + written.length + ' 件です（1 件のはず。row_number の行が見つからない、など）' + suffix);\n}\nreturn written;\n})();\nconst mv = $('Map Variables').first(0, -1).json;\n// 「画像エラー」の行は、途中保存から画像だけを作り直す（本番の Check Article Status）。\nif (mv.STATUS === '画像エラー') return [{ json: Object.assign({}, mv, { route: 'readDraft' }) }];\nreturn [{ json: Object.assign({}, mv, { llmStep: 'P1', route: 'build', usageRows: [] }) }];\n})();\nif (__shamanOut == null || (Array.isArray(__shamanOut) && __shamanOut.length === 0)) {\n  throw new Error(\"SHAMAN_RUN_NG: 「Queue: Start」の出力が 0 件です（ここで止まるので、実行を Error にする）\");\n}\nreturn __shamanOut;"
+      },
+      "id": "0000008b-0000-4000-a000-00000000008b",
+      "name": "Queue: Start",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-build",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "build",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "build"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-gemini",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "gemini",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "gemini"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-openai",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "openai",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "openai"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-image",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "image",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "image"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-wait",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "wait",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "wait"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-refs",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "refs",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "refs"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-list",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "list",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "list"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-download",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "download",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "download"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-upload",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "upload",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "upload"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-post",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "post",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "post"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-readDraft",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "readDraft",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "readDraft"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-saveDraft",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "saveDraft",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "saveDraft"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-finish",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "finish",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "finish"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-fail",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "fail",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "fail"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-queue",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "queue",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "queue"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-externalDone",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "externalDone",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "externalDone"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-externalResult",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "externalResult",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "externalResult"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-notify",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "notify",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "notify"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-queueWrite",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "queueWrite",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "queueWrite"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-arbw",
+                    "leftValue": "={{ $json.operation === 'article_list' ? 'arbw' : $json.route }}",
+                    "rightValue": "arbw",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "arbw"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "0000008c-0000-4000-a000-00000000008c",
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1800,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// SHAMAN_NO_SILENT_STOP：出力が 0 件なら例外にする（n8n が黙って止まり、Succeeded になるのを防ぐ）\nconst __shamanOut = await (async () => {\nconst items = $input.all();\n\n// 本番の各工程のコードを、そのまま関数として呼ぶための準備。\n// $input と $ を引数で差し替える。本番のノード名で読むと、このコピーで同じ役目をするノードを読む（__NODE_MAP）。\nconst __NODE_MAP = {\"Build P1 Request\": [\"LLM: Build\", 0], \"Build P2 Request\": [\"LLM: Build\", 0], \"Build P3 Request\": [\"LLM: Build\", 0], \"Build P4 Request\": [\"LLM: Build\", 0], \"Build P5 Request\": [\"LLM: Build\", 0], \"Build Section Analysis Request\": [\"LLM: Build\", 0], \"Build Image Requests\": [\"LLM: Build\", 0], \"P6: Retry Wait\": [\"LLM: Wait\", 0], \"P6: Images Ready\": [\"LLM: Parse\", 0], \"Read Reference Images\": [\"P6: References\", 0], \"Build WP Post\": [\"Route\", 9]};\nfunction __input(list) {\n  return { all: () => list, first: () => list[0], last: () => list[list.length - 1], item: list[0] };\n}\nfunction __ref(name) {\n  const m = __NODE_MAP[name];\n  if (!m) return $(name);\n  const node = $(m[0]), out = m[1];\n  return {\n    get isExecuted() { return node.isExecuted; },\n    first: (o, r) => node.first(out, r === undefined ? -1 : r),\n    all: (o, r) => node.all(out, r === undefined ? -1 : r),\n  };\n}\nfunction __fail(data, e) {\n  const msg = String((e && e.message) || e);\n  return { json: Object.assign({}, data, { route: 'fail', fatalError: msg }) };\n}\n\nasync function f_Build_P1_Request($input, $) {\nconst items = $input.all();\nvar data = items[0].json;\nvar template = \"（公開版では、このプロンプトの本文を省略しています）\\n${KEYWORD}\";\nvar prompt = template.split('${KEYWORD}').join(data.KEYWORD || '');\nvar requestBody = JSON.stringify({\n  contents: [{ role: 'user', parts: [{ text: prompt }] }],\n  tools: [{ googleSearch: {} }],\n  generationConfig: { temperature: 0.7, maxOutputTokens: 65536 }\n});\n// 情報源が 0 件で出し直すときは 2 回目（P1: Retry?）。\nvar next = Object.assign({}, data); delete next.p1Retry;\nreturn [{ json: { ...next, p1Attempt: (data.p1Attempt || 0) + 1, geminiModel: (data.MODEL_PRO || 'gemini-3.1-pro-preview'), requestBody: requestBody } }];\n}\nasync function f_Build_P2_Request($input, $) {\nconst items = $input.all();\nvar data = items[0].json;\nvar t1Prefix = \"（公開版では、このプロンプトの本文を省略しています）\";\nvar turn1 = t1Prefix + '\\n\\n' + (data.p1Knowledge || '');\nvar t2Template = \"（公開版では、このプロンプトの本文を省略しています）\\n${KEYWORD}\\n${OPTION1}\";\nvar turn2 = t2Template.split('${KEYWORD}').join(data.KEYWORD || '').split('${OPTION1}').join(data.OPTION1 || '');\n\nif (data.processType === 'rewrite') {\n  if (typeof data.rewritePlan !== 'string' || !data.rewritePlan.trim()) throw Error('R3_PLAN_REQUIRED');\n  turn2 += '\\n\\n【承認済み改修計画】\\n参考ナレッジと既存の品質条件に従って以下を反映する。維持対象も参考ナレッジで確認済みの情報に限る。計画書は事実の根拠ではない。\\n' + data.rewritePlan;\n}\n\nvar attempt = (data.p2Attempt || 0) + 1;\nvar retry = (data.p2PrevOutline && data.p2QualityFeedback) ? [\n  { role: 'model', parts: [{ text: data.p2PrevOutline }] },\n  { role: 'user', parts: [{ text: \"（公開版では、このプロンプトの本文を省略しています）\" + '\\n' + data.p2QualityFeedback }] }\n] : [];\nvar requestBody = JSON.stringify({\n  contents: [\n    { role: 'user', parts: [{ text: turn1 }] },\n    { role: 'model', parts: [{ text: 'インプットしました' }] },\n    { role: 'user', parts: [{ text: turn2 }] }\n  ].concat(retry),\n  generationConfig: { temperature: 0.7, maxOutputTokens: 65536 }\n});\nvar next = Object.assign({}, data); delete next.p2Retry; delete next.p2QualityFeedback; delete next.p2PrevOutline;\nif (data.p2QualityFeedback) next.p2FirstIssues = data.p2QualityFeedback;\nreturn [{ json: { ...next, p2Attempt: attempt, geminiModel: (data.MODEL_OUTLINE || 'gemini-3.5-flash-lite'), requestBody: requestBody } }];\n}\nasync function f_Build_P3_Request($input, $) {\nconst items = $input.all();\n\nfunction linkCandidates(data, external) {\n  const site = String(data.siteId || '').toLowerCase();\n  const target = String(data.targetWpPostId || '');\n  function host(url) {\n    const m = /^https?:\\/\\/([a-z0-9.-]+)(?=\\/|[?#]|$)/i.exec(url);\n    return m && !/[\\s<>\"'\\\\\\x00-\\x1f\\x7f]/.test(url) ? m[1].toLowerCase() : '';\n  }\n  const inside = [], outside = [], seen = new Set();\n  function add(list,title,url,internal) {\n    if(typeof url !== 'string' || typeof title !== 'string' || !title.trim()) return;\n    const h = host(url);\n    if(!h || !site || (internal ? h !== site : h === site || h === 'vertexaisearch.cloud.google.com')) return;\n    if(seen.has(url)) return;\n    seen.add(url); list.push({title:title.trim(),url});\n  }\n  for(const a of (Array.isArray(data.arbwArticles) ? data.arbwArticles : [])) {\n    if(a && a.site_id === site && String(a.wp_post_id) !== target) add(inside,a.title,a.url,true);\n  }\n  if(external) {\n    for(const a of (Array.isArray(data.p1Sources && data.p1Sources.sources) ? data.p1Sources.sources : [])) {\n      if(a) add(outside,String(a.title || a.url || ''),a.url,false);\n    }\n    let inSources = false;\n    for(const line of String(data.p1Knowledge || '').split(/\\r?\\n/)) {\n      if(/^##\\s/.test(line)) inSources = /^##\\s+情報源(?:\\s|（|[(]|$)/.test(line);\n      if(!inSources) continue;\n      const urls = line.match(/https?:\\/\\/[^\\s<>\"'）)、。】]+/g) || [];\n      for(const url of urls) add(outside,line.replace(url,'').trim() || url,url,false);\n    }\n  }\n  return {internal:inside, external:outside};\n}\nfunction filterArticleLinks(html,data,external) {\n  const c = linkCandidates(data,external);\n  const inside = new Set(c.internal.map(x=>x.url)), outside = new Set(c.external.map(x=>x.url));\n  let keptInternal=0,keptExternal=0,removed=0;\n  const stack=[];\n  const tags = /<!--[\\s\\S]*?-->|<\\/?[a-zA-Z][\\w:-]*(?=[\\s/>])(?:[^\"'<>]|\"[^\"]*\"|'[^']*')*>/g;\n  const result=String(html||'').replace(tags,tag=>{\n    if(/^<\\/a\\s*>$/i.test(tag)) return stack.pop() ? '</a>' : '';\n    if(!/^<a(?=[\\s/>])/i.test(tag)) return tag;\n    const attrs=tag.slice(2,-1);\n    const hrefs=[];\n    const pattern=/\\s+([^\\s=/>]+)(?:\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>]+)))?/g;\n    let m;\n    while((m=pattern.exec(attrs))) if(m[1].toLowerCase()==='href') hrefs.push((m[2]??m[3]??m[4]??'').replace(/&amp;/g,'&'));\n    const href=hrefs.length===1?hrefs[0]:'';\n    const allowed=stack.length===0 && ((inside.has(href)&&keptInternal<3)||(outside.has(href)&&keptExternal<1));\n    stack.push(allowed);\n    if(!allowed){removed++;return '';}\n    if(inside.has(href)) keptInternal++; else keptExternal++;\n    return '<a href=\"'+href.replace(/&/g,'&amp;')+'\">';\n  });\n  // Do not allow malformed or unterminated anchor markup to reach WordPress.\n  if(stack.length || /<a(?=[\\s/>])(?!(?: href=\"[^\"]*\">))/i.test(result)) throw Error('Malformed anchor markup');\n  return {html:result,internal:keptInternal,external:keptExternal,removed};\n}\nfunction articleStats(html,links) {\n  const plain=html.replace(/<[^>]+>/g,'').replace(/&nbsp;|\\s/g,'');\n  return {characters:Array.from(plain).length,h2:(html.match(/<h2(?=[\\s>])/gi)||[]).length,\n    h3:(html.match(/<h3(?=[\\s>])/gi)||[]).length,h4:(html.match(/<h4(?=[\\s>])/gi)||[]).length,\n    images:(html.match(/<img(?=[\\s>])/gi)||[]).length,internalLinks:links.internal,externalLinks:links.external};\n}\n\nvar data = items[0].json;\nvar turn1 = '以下の記事構成案をインプットしてください。インプットが完了したら「インプットしました」とだけ返答してください。\\n\\n' + (data.outlineText || '');\nvar t2Template = \"（公開版では、このプロンプトの本文を省略しています）\\n${KEYWORD}\\n${OPTION1}\\n${SITENAME}\\n${AUTHOR}\\n${BASEURL}\\n${FIRSTPERSON}\\n${LINK_CANDIDATES}\\n${P1_KNOWLEDGE}\";\nvar turn2 = t2Template.split('${KEYWORD}').join(data.KEYWORD || '').split('${OPTION1}').join(data.OPTION1 || '').split('${SITENAME}').join(data.SITENAME || '').split('${AUTHOR}').join(data.AUTHOR || '').split('${BASEURL}').join(data.BASEURL || '').split('${FIRSTPERSON}').join(data.FIRSTPERSON || '僕').split('${P1_KNOWLEDGE}').join(data.p1Knowledge || '').split('${LINK_CANDIDATES}').join(JSON.stringify(linkCandidates(data,false)));\n\nif (data.processType === 'rewrite') {\n  if (typeof data.rewritePlan !== 'string' || !data.rewritePlan.trim()) throw Error('R3_PLAN_REQUIRED');\n  turn2 += '\\n\\n【承認済み改修計画】\\n参考ナレッジと既存の品質条件に従って以下を反映する。維持対象も参考ナレッジで確認済みの情報に限る。計画書は事実の根拠ではない。\\n' + data.rewritePlan;\n}\n\nvar model = data.MODEL_P3 || \"gpt-6.2-sol\";\nvar requestBody = JSON.stringify({model:model, input:[{role:'user',content:turn1},{role:'assistant',content:'インプットしました'},{role:'user',content:turn2}], reasoning:{effort:'medium'}, max_output_tokens:64000, store:false});\nreturn [{json:{...data,openaiModel:model,requestBody:requestBody}}];\n}\nasync function f_Build_P4_Request($input, $) {\nconst items = $input.all();\nvar data = items[0].json;\n\nfunction linkCandidates(data, external) {\n  const site = String(data.siteId || '').toLowerCase();\n  const target = String(data.targetWpPostId || '');\n  function host(url) {\n    const m = /^https?:\\/\\/([a-z0-9.-]+)(?=\\/|[?#]|$)/i.exec(url);\n    return m && !/[\\s<>\"'\\\\\\x00-\\x1f\\x7f]/.test(url) ? m[1].toLowerCase() : '';\n  }\n  const inside = [], outside = [], seen = new Set();\n  function add(list,title,url,internal) {\n    if(typeof url !== 'string' || typeof title !== 'string' || !title.trim()) return;\n    const h = host(url);\n    if(!h || !site || (internal ? h !== site : h === site || h === 'vertexaisearch.cloud.google.com')) return;\n    if(seen.has(url)) return;\n    seen.add(url); list.push({title:title.trim(),url});\n  }\n  for(const a of (Array.isArray(data.arbwArticles) ? data.arbwArticles : [])) {\n    if(a && a.site_id === site && String(a.wp_post_id) !== target) add(inside,a.title,a.url,true);\n  }\n  if(external) {\n    for(const a of (Array.isArray(data.p1Sources && data.p1Sources.sources) ? data.p1Sources.sources : [])) {\n      if(a) add(outside,String(a.title || a.url || ''),a.url,false);\n    }\n    let inSources = false;\n    for(const line of String(data.p1Knowledge || '').split(/\\r?\\n/)) {\n      if(/^##\\s/.test(line)) inSources = /^##\\s+情報源(?:\\s|（|[(]|$)/.test(line);\n      if(!inSources) continue;\n      const urls = line.match(/https?:\\/\\/[^\\s<>\"'）)、。】]+/g) || [];\n      for(const url of urls) add(outside,line.replace(url,'').trim() || url,url,false);\n    }\n  }\n  return {internal:inside, external:outside};\n}\nfunction filterArticleLinks(html,data,external) {\n  const c = linkCandidates(data,external);\n  const inside = new Set(c.internal.map(x=>x.url)), outside = new Set(c.external.map(x=>x.url));\n  let keptInternal=0,keptExternal=0,removed=0;\n  const stack=[];\n  const tags = /<!--[\\s\\S]*?-->|<\\/?[a-zA-Z][\\w:-]*(?=[\\s/>])(?:[^\"'<>]|\"[^\"]*\"|'[^']*')*>/g;\n  const result=String(html||'').replace(tags,tag=>{\n    if(/^<\\/a\\s*>$/i.test(tag)) return stack.pop() ? '</a>' : '';\n    if(!/^<a(?=[\\s/>])/i.test(tag)) return tag;\n    const attrs=tag.slice(2,-1);\n    const hrefs=[];\n    const pattern=/\\s+([^\\s=/>]+)(?:\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>]+)))?/g;\n    let m;\n    while((m=pattern.exec(attrs))) if(m[1].toLowerCase()==='href') hrefs.push((m[2]??m[3]??m[4]??'').replace(/&amp;/g,'&'));\n    const href=hrefs.length===1?hrefs[0]:'';\n    const allowed=stack.length===0 && ((inside.has(href)&&keptInternal<3)||(outside.has(href)&&keptExternal<1));\n    stack.push(allowed);\n    if(!allowed){removed++;return '';}\n    if(inside.has(href)) keptInternal++; else keptExternal++;\n    return '<a href=\"'+href.replace(/&/g,'&amp;')+'\">';\n  });\n  // Do not allow malformed or unterminated anchor markup to reach WordPress.\n  if(stack.length || /<a(?=[\\s/>])(?!(?: href=\"[^\"]*\">))/i.test(result)) throw Error('Malformed anchor markup');\n  return {html:result,internal:keptInternal,external:keptExternal,removed};\n}\nfunction articleStats(html,links) {\n  const plain=html.replace(/<[^>]+>/g,'').replace(/&nbsp;|\\s/g,'');\n  return {characters:Array.from(plain).length,h2:(html.match(/<h2(?=[\\s>])/gi)||[]).length,\n    h3:(html.match(/<h3(?=[\\s>])/gi)||[]).length,h4:(html.match(/<h4(?=[\\s>])/gi)||[]).length,\n    images:(html.match(/<img(?=[\\s>])/gi)||[]).length,internalLinks:links.internal,externalLinks:links.external};\n}\n\nvar attempt = (data.p4Attempt || 0) + 1;\nvar repair = !!(data.p4PrevHtml && data.p4QualityFeedback);\nvar template = repair ? \"（公開版では、このプロンプトの本文を省略しています）\\n${SITENAME}\\n${AUTHOR}\\n${OPTION1}\\n${P4_FEEDBACK}\\n${FIRSTPERSON}\\n${LINK_CANDIDATES}\\n${P1_KNOWLEDGE}\" : \"（公開版では、このプロンプトの本文を省略しています）\\n${SITENAME}\\n${AUTHOR}\\n${OPTION1}\\n${KEYWORD}\\n${FIRSTPERSON}\\n${LINK_CANDIDATES}\\n${P1_KNOWLEDGE}\";\ntemplate = template.split('${KEYWORD}').join(data.KEYWORD || '').split('${OPTION1}').join(data.OPTION1 || '').split('${SITENAME}').join(data.SITENAME || '').split('${AUTHOR}').join(data.AUTHOR || '').split('${BASEURL}').join(data.BASEURL || '').split('${FIRSTPERSON}').join(data.FIRSTPERSON || '僕').split('${P1_KNOWLEDGE}').join(data.p1Knowledge || '').split('${P4_FEEDBACK}').join(data.p4QualityFeedback || '').split('${LINK_CANDIDATES}').join(JSON.stringify(linkCandidates(data,true)));\nvar plan = '';\n\nif (data.processType === 'rewrite') {\n  if (typeof data.rewritePlan !== 'string' || !data.rewritePlan.trim()) throw Error('R3_PLAN_REQUIRED');\n  plan += '\\n\\n【承認済み改修計画】\\n参考ナレッジと既存の品質条件に従って以下を反映する。維持対象も参考ナレッジで確認済みの情報に限る。計画書は事実の根拠ではない。\\n' + data.rewritePlan;\n}\n\nvar body = repair ? data.p4PrevHtml : (data.htmlContent || '');\nvar marker = '### 以下記事本文 ###';\nvar idx = template.lastIndexOf(marker);\nvar prompt = idx !== -1 ? template.substring(0,idx) + (plan ? plan + '\\n\\n' : '') + template.substring(idx,idx+marker.length) + '\\n\\n' + body : template + plan + '\\n\\n' + body;\nvar model = data.MODEL_CLAUDE || 'gemini-4-neon';\nvar requestBody = JSON.stringify({contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:65536}});\nvar next = Object.assign({},data); delete next.p4Retry; delete next.p4QualityFeedback;\nreturn [{json:{...next,p4Attempt:attempt,geminiModel:model,requestBody:requestBody}}];\n}\nasync function f_Build_P5_Request($input, $) {\nconst items = $input.all();\nvar data = items[0].json;\nvar turn1 = '以下の記事をインプットしてください。インプットが完了したら「インプットしました」とだけ返答してください。\\n\\n' + (data.articleHtml || '');\nvar t2Template = \"（公開版では、このプロンプトの本文を省略しています）\\n${KEYWORD}\";\nvar turn2 = t2Template.split('${KEYWORD}').join(data.KEYWORD || '');\nvar requestBody = JSON.stringify({\n  contents: [\n    { role: 'user', parts: [{ text: turn1 }] },\n    { role: 'model', parts: [{ text: 'インプットしました' }] },\n    { role: 'user', parts: [{ text: turn2 }] }\n  ],\n  generationConfig: { temperature: 0.5, maxOutputTokens: 65536 }\n});\nreturn [{ json: { ...data, geminiModel: (data.MODEL_FLASH_LITE || 'gemini-3.1-flash-lite'), requestBody: requestBody } }];\n}\nasync function f_Build_Section_Analysis_Request($input, $) {\nconst items = $input.all();\nvar data = items[0].json;\nvar template = \"（公開版では、このプロンプトの本文を省略しています）\";\nvar prompt = template.replace('# 以下に記事本文を入力してください #', data.articleHtml || '');\nvar requestBody = JSON.stringify({\n  contents: [{ role: 'user', parts: [{ text: prompt }] }],\n  generationConfig: { temperature: 0.7, maxOutputTokens: 65536 }\n});\nreturn [{ json: { ...data, geminiModel: (data.MODEL_SECTION_ANALYSIS || 'gemini-3.8-flash'), requestBody: requestBody } }];\n}\nasync function f_Build_Image_Requests($input, $) {\nconst items = $input.all();\nvar refImages = $('Read Reference Images').first().json.referenceImages || [];\nvar refNote = $('Read Reference Images').first().json.imageReferenceNote || '';\nvar fixedTemplate = \"（公開版では、このプロンプトの本文を省略しています）\";\nvar noReferenceTemplate = \"（公開版では、このプロンプトの本文を省略しています）\";\nvar sceneLabels = [['location', '場所'], ['action', '行動'], ['pose', 'ポーズ'], ['expression', '表情'], ['composition', '構図'], ['cameraAngle', 'カメラアングル'], ['background', '背景'], ['props', '小物'], ['mood', '演出・雰囲気']];\nfunction buildScenePrompt(section) {\n  var lines = [];\n  var sc = section.scene;\n  if (sc && typeof sc === 'object' && !Array.isArray(sc)) {\n    for (var j = 0; j < sceneLabels.length; j++) {\n      var v = sc[sceneLabels[j][0]];\n      if (v && typeof v === 'string') lines.push(sceneLabels[j][1] + ': ' + v);\n    }\n  }\n  if (lines.length === 0) lines.push(section.imageDescription || '');\n  return lines.join('\\n');\n}\n// images/edits の JSON の本文で送る。参考画像は data: URL で images に入れる（最大 16 枚）。\n// multipart の本文を自分で組み立てて送ると、n8n 2.x はそれを 1 バイトずつフォームの項目に作り直し、\n// n8n の本体が CPU を握ったまま止まる（2026-11-08、本番の実行 11。DOCS/P6_IMAGE_REQUEST.md）。\nfunction buildRequest(section, i) {\n  var prompt = (refImages.length ? fixedTemplate : noReferenceTemplate).replace('# 以下にシーン指示を入力してください #', buildScenePrompt(section));\n  var images = refImages.map(function(r) { return { image_url: 'data:' + r.mime + ';base64,' + r.b64 }; });\n  var imageApiPath = images.length ? 'https://api.openai.com/v1/images/edits' : 'https://api.openai.com/v1/images/generations';\n  var requestBody = {\n    model: section.MODEL_IMAGE_OPENAI || \"gpt-image-2\",\n    prompt: prompt,\n    size: '1536x864',\n    quality: section.IMAGE_QUALITY || \"medium\",\n    output_format: 'jpeg',\n    output_compression: 80,\n    n: 1\n  };\n  if (images.length) requestBody.images = images;\n  return { json: Object.assign({}, section, { imageApiPath: imageApiPath, requestBody: requestBody }) };\n}\n// 最初は Parse Section Plan の節。作り直しのときは、P6: Retry Wait の 1 件（results）から、作り直す節だけを選ぶ。\nvar retry = items.length === 1 && Array.isArray(items[0].json.p6Results);\nvar attempt = retry ? items[0].json.p6Attempt + 1 : 1;\nvar sections = retry\n  ? items[0].json.p6Results.filter(function(r) { return r.imageRetryable; }).map(function(r) {\n      var s = Object.assign({}, r); delete s.imageError; delete s.imageRetryable; return s; })\n  : items.map(function(it) { return it.json; });\nreturn sections.map(function(section, i) {\n  var req = buildRequest(section, i);\n  req.json = Object.assign({}, req.json, { p6Attempt: attempt, imageReferenceNote: refNote });\n  return req;\n});\n}\n\nasync function buildOpenAISearch(data) {\n  const template = \"（公開版では、このプロンプトの本文を省略しています）\\n${KEYWORD}\\n記事のスタンス：${OPTION1}。提供された経験・見解と外部の事実を区別し、掲載サイト自身の記事を根拠に使わないこと。\";\n  const prompt = template.replace(/\\$\\{(KEYWORD|OPTION1)\\}/g, (_, key) => String(data[key] || ''));\n  const model = 'gpt-6.2-sol';\n  const requestBody = JSON.stringify({model, input: prompt, tools: [{type: 'web_search'}],\n    tool_choice: 'required', include: ['web_search_call.action.sources'], reasoning: {effort: 'medium'},\n    max_output_tokens: 16000, max_tool_calls: 20, store: false});\n  const started = Date.now();\n  return [{ json: { ...data, llmStep: 'P1', route: 'openai', p1OpenAI: true, p1Attempt: 1,\n    p1SearchStartedAt: started, apiRequestedAt: started, openaiModel: model, requestBody } }];\n}\nconst BUILD = { P1: f_Build_P1_Request, P2: f_Build_P2_Request, P3: f_Build_P3_Request, P4: f_Build_P4_Request, P5: f_Build_P5_Request, P6A: f_Build_Section_Analysis_Request, P6: f_Build_Image_Requests };\nconst PROVIDER = {\"P1\": \"gemini\", \"P2\": \"gemini\", \"P3\": \"openai\", \"P4\": \"gemini\", \"P5\": \"gemini\", \"P6A\": \"gemini\", \"P6\": \"image\"};\nlet data = items[0].json;\nlet buildItems = items;\nif ($prevNode.name === 'ARBW: Article List') {\n  const prior = $('LLM: Parse').first(0,-1).json;\n  if (!prior || prior.llmStep !== 'P3' || !prior.needsLinkCandidates) throw Error('Unexpected ARBW response');\n  const res = data.response;\n  const ok = data.status === 200 && res && Array.isArray(res.results) && res.result_count === res.results.length;\n  if (!ok && prior.r3External) return [__fail(prior, Error('ARBW article list unavailable'))];\n  data = {...prior, needsLinkCandidates:false, arbwListStatus:ok?'ok':'unavailable', arbwArticles:ok?res.results.filter(a=>a.site_id===prior.siteId).map(a=>({site_id:a.site_id,wp_post_id:a.wp_post_id,title:a.title,url:a.url})):[]};\n  buildItems = [{json:data}];\n}\nif (data.llmStep === 'P3' && data.needsLinkCandidates) return [{json:{operation:'article_list'}}];\nconst step = data.llmStep;\nif (!BUILD[step]) throw new Error('SHAMAN_RUN_NG: 工程「' + step + '」がありません');\n// 使用量は、この item までの分を、出す item すべてに付ける（Parse がこの回の分を足す）。\nconst usageRows = data.usageRows || [];\nlet out;\ntry {\n  if (step === 'P1' && data.siteId === 'site-a.example') return await buildOpenAISearch(data);\n  out = await BUILD[step].call(this, __input(buildItems), __ref);\n} catch (e) {\n  return [__fail(data, e)];\n}\nconst at = Date.now();\nreturn out.map(it => ({ json: Object.assign({}, it.json, {\n  llmStep: step, route: PROVIDER[step], apiRequestedAt: at, usageRows: usageRows\n}), binary: it.binary }));\n})();\nif (__shamanOut == null || (Array.isArray(__shamanOut) && __shamanOut.length === 0)) {\n  throw new Error(\"SHAMAN_RUN_NG: 「LLM: Build」の出力が 0 件です（ここで止まるので、実行を Error にする）\");\n}\nreturn __shamanOut;"
+      },
+      "id": "0000008d-0000-4000-a000-00000000008d",
+      "name": "LLM: Build",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://generativelanguage.googleapis.com/v1beta/models/' + $json.geminiModel + ':generateContent' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.requestBody }}",
+        "options": {
+          "timeout": 1800000
+        }
+      },
+      "id": "0000008e-0000-4000-a000-00000000008e",
+      "name": "LLM: Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2400,
+        -200
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "__ENV:SHAMAN_GEMINI_CREDENTIAL_ID__",
+          "name": "Gemini API"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.requestBody }}",
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "id": "0000008f-0000-4000-a000-00000000008f",
+      "name": "LLM: OpenAI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2400,
+        0
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "__ENV:SHAMAN_OPENAI_CREDENTIAL_ID__",
+          "name": "OpenAI API"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.imageApiPath }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.requestBody }}",
+        "options": {
+          "timeout": 180000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "00000090-0000-4000-a000-000000000090",
+      "name": "LLM: OpenAI Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2400,
+        200
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "__ENV:SHAMAN_OPENAI_CREDENTIAL_ID__",
+          "name": "OpenAI API"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// SHAMAN_NO_SILENT_STOP：出力が 0 件なら例外にする（n8n が黙って止まり、Succeeded になるのを防ぐ）\nconst __shamanOut = await (async () => {\nconst items = $input.all();\n\n// 本番の各工程のコードを、そのまま関数として呼ぶための準備。\n// $input と $ を引数で差し替える。本番のノード名で読むと、このコピーで同じ役目をするノードを読む（__NODE_MAP）。\nconst __NODE_MAP = {\"Build P1 Request\": [\"LLM: Build\", 0], \"Build P2 Request\": [\"LLM: Build\", 0], \"Build P3 Request\": [\"LLM: Build\", 0], \"Build P4 Request\": [\"LLM: Build\", 0], \"Build P5 Request\": [\"LLM: Build\", 0], \"Build Section Analysis Request\": [\"LLM: Build\", 0], \"Build Image Requests\": [\"LLM: Build\", 0], \"P6: Retry Wait\": [\"LLM: Wait\", 0], \"P6: Images Ready\": [\"LLM: Parse\", 0], \"Read Reference Images\": [\"P6: References\", 0], \"Build WP Post\": [\"Route\", 9]};\nfunction __input(list) {\n  return { all: () => list, first: () => list[0], last: () => list[list.length - 1], item: list[0] };\n}\nfunction __ref(name) {\n  const m = __NODE_MAP[name];\n  if (!m) return $(name);\n  const node = $(m[0]), out = m[1];\n  return {\n    get isExecuted() { return node.isExecuted; },\n    first: (o, r) => node.first(out, r === undefined ? -1 : r),\n    all: (o, r) => node.all(out, r === undefined ? -1 : r),\n  };\n}\nfunction __fail(data, e) {\n  const msg = String((e && e.message) || e);\n  return { json: Object.assign({}, data, { route: 'fail', fatalError: msg }) };\n}\n\nasync function f_Parse_Research($input, $) {\nvar response = $input.first().json;\nvar config = $('Build P1 Request').first(0, -1).json;\nif (!response.candidates || !response.candidates[0] || !response.candidates[0].content || !response.candidates[0].content.parts) throw new Error(\"Gemini error: \" + JSON.stringify(response).substring(0,500));\nvar parts = response.candidates[0].content.parts;\nvar researchText = '';\nfor (var i = 0; i < parts.length; i++) { if (parts[i].text) researchText += parts[i].text; }\nif (!researchText || researchText.trim().length === 0) throw new Error('Empty research');\nvar now = new Date().toISOString();\nvar gm = response.candidates[0].groundingMetadata || {};\nvar chunks = Array.isArray(gm.groundingChunks) ? gm.groundingChunks : [];\nvar p1Sources = { checkedAt: now, queries: Array.isArray(gm.webSearchQueries) ? gm.webSearchQueries : [], sources: [], supports: [] };\nchunks.forEach(function(c, i) {\n  var w = (c && c.web) || {};\n  if (w.uri || w.title) p1Sources.sources.push({ no: i + 1, title: String(w.title || ''), url: String(w.uri || '') });\n});\n(Array.isArray(gm.groundingSupports) ? gm.groundingSupports : []).forEach(function(sp) {\n  var t = sp && sp.segment && sp.segment.text ? String(sp.segment.text) : '';\n  var ids = (sp && Array.isArray(sp.groundingChunkIndices) ? sp.groundingChunkIndices : []).map(function(n) { return n + 1; });\n  if (t && ids.length) p1Sources.supports.push({ text: t.substring(0, 200), sources: ids });\n});\n// 「## 確認できなかった情報」の見出しから次の「## 」までを取り出す。「なし」だけなら空とみなす。\nvar gaps = '';\nvar gapAt = researchText.search(/^#{1,4}\\s*確認できなかった情報\\s*$/m);\nif (gapAt !== -1) {\n  var rest = researchText.substring(gapAt).replace(/^[^\\n]*\\n?/, '');\n  var nextAt = rest.search(/^#{1,2}\\s/m);  // 次の「## 」まで（中の「### 」の小見出しは含める）\n  gaps = (nextAt === -1 ? rest : rest.substring(0, nextAt)).trim();\n  if (/^[\\s*・\\-]*(なし|特になし|ありません)[。．.]?\\s*$/.test(gaps)) gaps = '';\n}\nvar researchStatus = [];\nif (p1Sources.sources.length === 0) researchStatus.push('P1: Google 検索の情報源がありません（追加の調査が必要）');\nif (gaps) researchStatus.push('P1: 検索で確認できなかった情報があります（追加の調査が必要）');\nresearchStatus = researchStatus.length ? researchStatus.join(' / ') : null;\nvar sourceNote = '\\n## 情報源（Google 検索で参照したサイト。確認日 ' + now.substring(0, 10) + '）\\n' + (p1Sources.sources.length\n  ? p1Sources.sources.map(function(x) { return '- [' + x.no + '] ' + (x.title || '(名前なし)'); }).join('\\n')\n  : '- なし（検索の情報源を取得できませんでした。このナレッジの事実は確認されていません）') + '\\n';\nvar knowledge = '# P1 Knowledge Base\\n**生成日時:** ' + now + '\\n**キーワード:** ' + config.KEYWORD + '\\n\\n---\\n\\n## Geminiリサーチ結果 (Google Search)\\n\\n' + researchText + '\\n' + sourceNote;\n// Google 検索をするかどうかはモデルが決めるので、検索せずに答えることがある（本番の実行 43、2026-11-09：情報源 0 件）。\n// 検索しなかったナレッジには、確かめられていない内容（架空の研究データ、人名、地名など）が混ざる（実行 43）。\n// 1 回目で情報源が 0 件なら、1 回だけ呼び直す。2 回目も 0 件なら、記事を作らずに止める（オーナーの判断、2026-11-10）。\n// 止まった行は、Actions の recover_execution でやり直せる（DOCS/RUN_FROM_ACTIONS.md）。\nvar attempt = config.p1Attempt || 1;\nif (!p1Sources.sources.length && attempt < 2) return [{ json: { ...config, p1Retry: true } }];\nif (!p1Sources.sources.length) throw new Error('SHAMAN_RUN_NG: P1 を ' + attempt + ' 回呼んでも、Google 検索の情報源がありません（検索せずに答えた）。確かめられていないナレッジで記事を書かないため、この記事は作りません');\nreturn [{ json: { ...config, p1Retry: false, p1Knowledge: knowledge, researchText: researchText, p1Sources: p1Sources, p1ResearchStatus: researchStatus, p1ResearchGaps: gaps } }];\n}\nasync function f_Parse_Outline($input, $) {\nvar response = $input.first().json;\nvar config = $('Build P2 Request').first(0, -1).json;\nif (!response.candidates || !response.candidates[0] || !response.candidates[0].content || !response.candidates[0].content.parts) {\n  throw new Error('Gemini API error: ' + JSON.stringify(response).substring(0, 500));\n}\nvar parts = response.candidates[0].content.parts;\nvar text = '';\nfor (var i = 0; i < parts.length; i++) { if (parts[i].text) text += parts[i].text; }\nif (!text || text.trim().length === 0) throw new Error('Gemini returned empty response');\nvar attempt = config.p2Attempt || 1;\nvar outline = text.trim();\nvar lines = outline.split('\\n');\nvar h2 = lines.filter(function(l) { return /^##\\s/.test(l); }).length;\nvar h3 = lines.filter(function(l) { return /^###\\s/.test(l); }).length;\nvar heads = lines.filter(function(l) { return /^#{2,3}\\s/.test(l); }).map(function(l) { return l.replace(/^#+\\s*/, '').trim(); });\n// 25 文字は記号と空白を除いて数える（プロンプトの「記号を除いて25文字以内」）\nvar over = heads.filter(function(h) { return h.replace(/[\\s\\u3000!-\\/:-@\\[-`{-~、。・「」『』（）【】！？ー〜]/g, '').length > 25; });\nvar banned = [];\nvar bannedHeads = heads.filter(function(h) { return banned.some(function(w) { return h.indexOf(w) !== -1; }); });\nvar issues = [];\nif (h2 !== 2) issues.push('・H2 見出しが ' + h2 + ' 個あります。H2 見出しは 2 個にしてください。');\nif (h3 < 10 || h3 > 15) issues.push('・見出しが H2 と H3 を合わせて ' + (h2 + h3) + ' 個あります（H2 が ' + h2 + ' 個、H3 が ' + h3 + ' 個）。H2は2個、H3は10〜15個、合わせて12〜17個にしてください。');\nif (over.length) issues.push('・記号を除いて 25 文字を超える見出しがあります：' + over.join(' / ') + '。25 文字以内にしてください。');\nif (bannedHeads.length) issues.push('・見出しに使えない語（' + banned.join('・') + '）を含む見出しがあります：' + bannedHeads.join(' / ') + '。');\nvar result = Object.assign({}, config, { outlineText: outline, p2Attempt: attempt, p2Issues: issues.length ? issues : null });\ndelete result.p2PrevOutline; delete result.p2QualityFeedback;\nif (issues.length && attempt < 2) {\n  return [{ json: Object.assign(result, { p2Retry: true, p2PrevOutline: outline, p2QualityFeedback: issues.join('\\n') }) }];\n}\nif (issues.length) throw new Error('SHAMAN_RUN_NG: P2 を ' + attempt + ' 回呼んでも、記事構成案の見出しが条件を満たしません。' + issues.join(' ') + ' この記事は投稿しません');\nresult.p2Retry = false;\nreturn [{ json: result }];\n}\nasync function f_Parse_Content($input, $) {\n\nfunction finalText(r) {\n  if (r.error) throw new Error('OpenAI API: ' + JSON.stringify(r.error).slice(0,500));\n  if (r.status !== 'completed') throw new Error('OpenAI status: ' + String(r.status) + ' ' + JSON.stringify(r.incomplete_details || {}));\n  var output = (r.output || []).filter(function(x){return x.type === 'message';})\n    .flatMap(function(x){return x.content || [];})\n    .filter(function(x){return x.type === 'output_text';})\n    .map(function(x){return x.text || '';}).join('');\n  if (!output.trim()) throw new Error('OpenAI output_text is empty');\n  return output;\n}\nfunction asGemini(r) { return {candidates:[{content:{parts:[{text:finalText(r)}]}}]}; }\nvar response = asGemini($input.first().json);\nvar config = $('Build P3 Request').first(0, -1).json;\nif (!response.candidates || !response.candidates[0] || !response.candidates[0].content || !response.candidates[0].content.parts) {\n  throw new Error('Gemini API error: ' + JSON.stringify(response).substring(0, 500));\n}\nvar parts = response.candidates[0].content.parts;\nvar raw = '';\nfor (var i = 0; i < parts.length; i++) { if (parts[i].text) raw += parts[i].text; }\nif (!raw || raw.trim().length === 0) throw new Error('Gemini returned empty content');\nvar html = raw.trim();\nvar m = html.match(/^```(?:html)?\\s*([\\s\\S]*?)```\\s*$/i);\nif (m) html = m[1].trim();\nif (html.indexOf('<h2') === -1 && html.indexOf('<h3') === -1) throw new Error('Not HTML: ' + html.substring(0,300));\n\nfunction linkCandidates(data, external) {\n  const site = String(data.siteId || '').toLowerCase();\n  const target = String(data.targetWpPostId || '');\n  function host(url) {\n    const m = /^https?:\\/\\/([a-z0-9.-]+)(?=\\/|[?#]|$)/i.exec(url);\n    return m && !/[\\s<>\"'\\\\\\x00-\\x1f\\x7f]/.test(url) ? m[1].toLowerCase() : '';\n  }\n  const inside = [], outside = [], seen = new Set();\n  function add(list,title,url,internal) {\n    if(typeof url !== 'string' || typeof title !== 'string' || !title.trim()) return;\n    const h = host(url);\n    if(!h || !site || (internal ? h !== site : h === site || h === 'vertexaisearch.cloud.google.com')) return;\n    if(seen.has(url)) return;\n    seen.add(url); list.push({title:title.trim(),url});\n  }\n  for(const a of (Array.isArray(data.arbwArticles) ? data.arbwArticles : [])) {\n    if(a && a.site_id === site && String(a.wp_post_id) !== target) add(inside,a.title,a.url,true);\n  }\n  if(external) {\n    for(const a of (Array.isArray(data.p1Sources && data.p1Sources.sources) ? data.p1Sources.sources : [])) {\n      if(a) add(outside,String(a.title || a.url || ''),a.url,false);\n    }\n    let inSources = false;\n    for(const line of String(data.p1Knowledge || '').split(/\\r?\\n/)) {\n      if(/^##\\s/.test(line)) inSources = /^##\\s+情報源(?:\\s|（|[(]|$)/.test(line);\n      if(!inSources) continue;\n      const urls = line.match(/https?:\\/\\/[^\\s<>\"'）)、。】]+/g) || [];\n      for(const url of urls) add(outside,line.replace(url,'').trim() || url,url,false);\n    }\n  }\n  return {internal:inside, external:outside};\n}\nfunction filterArticleLinks(html,data,external) {\n  const c = linkCandidates(data,external);\n  const inside = new Set(c.internal.map(x=>x.url)), outside = new Set(c.external.map(x=>x.url));\n  let keptInternal=0,keptExternal=0,removed=0;\n  const stack=[];\n  const tags = /<!--[\\s\\S]*?-->|<\\/?[a-zA-Z][\\w:-]*(?=[\\s/>])(?:[^\"'<>]|\"[^\"]*\"|'[^']*')*>/g;\n  const result=String(html||'').replace(tags,tag=>{\n    if(/^<\\/a\\s*>$/i.test(tag)) return stack.pop() ? '</a>' : '';\n    if(!/^<a(?=[\\s/>])/i.test(tag)) return tag;\n    const attrs=tag.slice(2,-1);\n    const hrefs=[];\n    const pattern=/\\s+([^\\s=/>]+)(?:\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>]+)))?/g;\n    let m;\n    while((m=pattern.exec(attrs))) if(m[1].toLowerCase()==='href') hrefs.push((m[2]??m[3]??m[4]??'').replace(/&amp;/g,'&'));\n    const href=hrefs.length===1?hrefs[0]:'';\n    const allowed=stack.length===0 && ((inside.has(href)&&keptInternal<3)||(outside.has(href)&&keptExternal<1));\n    stack.push(allowed);\n    if(!allowed){removed++;return '';}\n    if(inside.has(href)) keptInternal++; else keptExternal++;\n    return '<a href=\"'+href.replace(/&/g,'&amp;')+'\">';\n  });\n  // Do not allow malformed or unterminated anchor markup to reach WordPress.\n  if(stack.length || /<a(?=[\\s/>])(?!(?: href=\"[^\"]*\">))/i.test(result)) throw Error('Malformed anchor markup');\n  return {html:result,internal:keptInternal,external:keptExternal,removed};\n}\nfunction articleStats(html,links) {\n  const plain=html.replace(/<[^>]+>/g,'').replace(/&nbsp;|\\s/g,'');\n  return {characters:Array.from(plain).length,h2:(html.match(/<h2(?=[\\s>])/gi)||[]).length,\n    h3:(html.match(/<h3(?=[\\s>])/gi)||[]).length,h4:(html.match(/<h4(?=[\\s>])/gi)||[]).length,\n    images:(html.match(/<img(?=[\\s>])/gi)||[]).length,internalLinks:links.internal,externalLinks:links.external};\n}\n\nvar filtered = filterArticleLinks(html, config, false);\nvar p3LinksRemoved = filtered.removed; html = filtered.html;\nreturn [{ json: { ...config, htmlContent: html, p3LinksRemoved: p3LinksRemoved } }];\n}\nasync function f_Parse_Strengthened($input, $) {\n\nfunction asClaude(r) {\n  if (r.error) throw new Error('Gemini API error: ' + JSON.stringify(r.error).slice(0, 500));\n  var c = r.candidates && r.candidates[0];\n  if (!c) throw new Error('Gemini returned no candidates');\n  if (c.finishReason && c.finishReason !== 'STOP')\n    throw new Error('Gemini finishReason: ' + c.finishReason);\n  var raw = ((c.content || {}).parts || []).filter(function(p){return typeof p.text === 'string';})\n    .map(function(p){return p.text;}).join('');\n  if (!raw.trim()) throw new Error('Gemini returned empty content');\n  return { content: [{type:'text',text:raw}], stop_reason:'end_turn' };\n}\nvar response = asClaude($input.first().json);\nvar config = $('Build P4 Request').first(0, -1).json;\nif (response.stop_reason === 'max_tokens') {\n  throw new Error('Claude output truncated (stop_reason=max_tokens): thinking + article exceeded max_tokens');\n}\nif (response.stop_reason === 'refusal') {\n  throw new Error('Claude refused the request (stop_reason=refusal)');\n}\nif (!response.content || !Array.isArray(response.content) || response.content.length === 0) {\n  throw new Error('Claude API error: ' + JSON.stringify(response).substring(0, 500));\n}\nvar raw = '';\nfor (var i = 0; i < response.content.length; i++) {\n  if (response.content[i].type === 'text' && response.content[i].text) raw += response.content[i].text;\n}\nif (!raw || raw.trim().length === 0) throw new Error('Claude returned empty content');\nvar html = raw.trim();\nvar m = html.match(/^```(?:html)?\\s*([\\s\\S]*?)```\\s*$/i);\nif (m) html = m[1].trim();\n// Claude often returns a full HTML document; keep only the <body> inner content\nvar bodyMatch = html.match(/<body[^>]*>([\\s\\S]*?)<\\/body>/i);\nif (bodyMatch) html = bodyMatch[1];\n// Strip document scaffolding + CSS so the site/theme stylesheet governs (keep class/id)\nhtml = html.replace(/<style[\\s\\S]*?<\\/style>/gi, '');\nhtml = html.replace(/<script[\\s\\S]*?<\\/script>/gi, '');\nhtml = html.replace(/<head[\\s\\S]*?<\\/head>/gi, '');\nhtml = html.replace(/<title[\\s\\S]*?<\\/title>/gi, '');\nhtml = html.replace(/<!DOCTYPE[^>]*>/gi, '');\nhtml = html.replace(/<\\/?(?:html|head|body)[^>]*>/gi, '');\nhtml = html.replace(/<meta[^>]*>/gi, '');\nhtml = html.replace(/<link[^>]*>/gi, '');\nhtml = html.replace(/\\sstyle\\s*=\\s*(\"[^\"]*\"|'[^']*')/gi, '');\nhtml = html.trim();\nif (html.indexOf('<h2') === -1 && html.indexOf('<h3') === -1) throw new Error('Not HTML: ' + html.substring(0,300));\n// -- P4 quality gate: compare with the P3 draft this article was built from --\nvar baseline = config.htmlContent || '';\nvar attempt = config.p4Attempt || 1;\nvar NL = String.fromCharCode(10);\nfunction plainLen(s) {\n  var t = s.replace(/<[^>]+>/g, '');\n  ['&nbsp;', ' ', NL, String.fromCharCode(13), String.fromCharCode(9), String.fromCharCode(12288)].forEach(function(w) { t = t.split(w).join(''); });\n  return t.length;\n}\nfunction tagTexts(s, tag) {\n  var out = [], open = '<' + tag, close = '</' + tag + '>', i = 0;\n  while ((i = s.indexOf(open, i)) !== -1) {\n    var gt = s.indexOf('>', i), end = s.indexOf(close, gt);\n    if (gt === -1 || end === -1) break;\n    out.push(s.substring(gt + 1, end).replace(/<[^>]+>/g, '').trim());\n    i = end + close.length;\n  }\n  return out;\n}\nvar issues = [];\nif (baseline.indexOf('<h3') !== -1) {\n  if (tagTexts(baseline, 'h2').join('|') !== tagTexts(html, 'h2').join('|') || tagTexts(baseline, 'h3').join('|') !== tagTexts(html, 'h3').join('|')) {\n    issues.push('・h2/h3 の見出しテキスト、順番、数が下書きと変わっています');\n  }\n  html.split('<h3').slice(1).forEach(function(part) {\n    var sec = part.split('<h2')[0];\n    var title = sec.substring(sec.indexOf('>') + 1, sec.indexOf('</h3>')).replace(/<[^>]+>/g, '').trim();\n    if (!/<(ol|ul|table)[ >]/i.test(sec)) issues.push('・「' + title + '」に ol / ul / table がありません');\n  });\n}\nvar SITE_REF = /(?:別|他|ほか|以前|過去|前回|次回|関連|下記|こちら)の(?:記事|ページ|エントリー?)|別記事|関連記事|(?:あわせて|合わせて)読みたい|おすすめ記事|当(?:サイト|ブログ)の(?:記事|ページ)|(?:サイト|ブログ)内の(?:記事|ページ)/g;\nvar URL_TEXT = /(?:https?:\\/\\/|www\\.)[^\\s<>\"'（）「」、。]+/gi;\nfunction textOf(s) { return String(s || '').replace(/<[^>]+>/g, ' '); }\nfunction siteRefsIn(s) { return textOf(s).match(SITE_REF) || []; }\nfunction urlsIn(s) { return textOf(s).match(URL_TEXT) || []; }\n// タグの中（属性の値）は変えず、本文の文字だけから URL を消す\nfunction stripUrls(s) { return String(s || '').split(/(<[^>]+>)/).map(function(p) { return p.charAt(0) === '<' ? p : p.replace(URL_TEXT, ''); }).join(''); }\n\nfunction linkCandidates(data, external) {\n  const site = String(data.siteId || '').toLowerCase();\n  const target = String(data.targetWpPostId || '');\n  function host(url) {\n    const m = /^https?:\\/\\/([a-z0-9.-]+)(?=\\/|[?#]|$)/i.exec(url);\n    return m && !/[\\s<>\"'\\\\\\x00-\\x1f\\x7f]/.test(url) ? m[1].toLowerCase() : '';\n  }\n  const inside = [], outside = [], seen = new Set();\n  function add(list,title,url,internal) {\n    if(typeof url !== 'string' || typeof title !== 'string' || !title.trim()) return;\n    const h = host(url);\n    if(!h || !site || (internal ? h !== site : h === site || h === 'vertexaisearch.cloud.google.com')) return;\n    if(seen.has(url)) return;\n    seen.add(url); list.push({title:title.trim(),url});\n  }\n  for(const a of (Array.isArray(data.arbwArticles) ? data.arbwArticles : [])) {\n    if(a && a.site_id === site && String(a.wp_post_id) !== target) add(inside,a.title,a.url,true);\n  }\n  if(external) {\n    for(const a of (Array.isArray(data.p1Sources && data.p1Sources.sources) ? data.p1Sources.sources : [])) {\n      if(a) add(outside,String(a.title || a.url || ''),a.url,false);\n    }\n    let inSources = false;\n    for(const line of String(data.p1Knowledge || '').split(/\\r?\\n/)) {\n      if(/^##\\s/.test(line)) inSources = /^##\\s+情報源(?:\\s|（|[(]|$)/.test(line);\n      if(!inSources) continue;\n      const urls = line.match(/https?:\\/\\/[^\\s<>\"'）)、。】]+/g) || [];\n      for(const url of urls) add(outside,line.replace(url,'').trim() || url,url,false);\n    }\n  }\n  return {internal:inside, external:outside};\n}\nfunction filterArticleLinks(html,data,external) {\n  const c = linkCandidates(data,external);\n  const inside = new Set(c.internal.map(x=>x.url)), outside = new Set(c.external.map(x=>x.url));\n  let keptInternal=0,keptExternal=0,removed=0;\n  const stack=[];\n  const tags = /<!--[\\s\\S]*?-->|<\\/?[a-zA-Z][\\w:-]*(?=[\\s/>])(?:[^\"'<>]|\"[^\"]*\"|'[^']*')*>/g;\n  const result=String(html||'').replace(tags,tag=>{\n    if(/^<\\/a\\s*>$/i.test(tag)) return stack.pop() ? '</a>' : '';\n    if(!/^<a(?=[\\s/>])/i.test(tag)) return tag;\n    const attrs=tag.slice(2,-1);\n    const hrefs=[];\n    const pattern=/\\s+([^\\s=/>]+)(?:\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>]+)))?/g;\n    let m;\n    while((m=pattern.exec(attrs))) if(m[1].toLowerCase()==='href') hrefs.push((m[2]??m[3]??m[4]??'').replace(/&amp;/g,'&'));\n    const href=hrefs.length===1?hrefs[0]:'';\n    const allowed=stack.length===0 && ((inside.has(href)&&keptInternal<3)||(outside.has(href)&&keptExternal<1));\n    stack.push(allowed);\n    if(!allowed){removed++;return '';}\n    if(inside.has(href)) keptInternal++; else keptExternal++;\n    return '<a href=\"'+href.replace(/&/g,'&amp;')+'\">';\n  });\n  // Do not allow malformed or unterminated anchor markup to reach WordPress.\n  if(stack.length || /<a(?=[\\s/>])(?!(?: href=\"[^\"]*\">))/i.test(result)) throw Error('Malformed anchor markup');\n  return {html:result,internal:keptInternal,external:keptExternal,removed};\n}\nfunction articleStats(html,links) {\n  const plain=html.replace(/<[^>]+>/g,'').replace(/&nbsp;|\\s/g,'');\n  return {characters:Array.from(plain).length,h2:(html.match(/<h2(?=[\\s>])/gi)||[]).length,\n    h3:(html.match(/<h3(?=[\\s>])/gi)||[]).length,h4:(html.match(/<h4(?=[\\s>])/gi)||[]).length,\n    images:(html.match(/<img(?=[\\s>])/gi)||[]).length,internalLinks:links.internal,externalLinks:links.external};\n}\n\nvar siteRefs = siteRefsIn(filterArticleLinks(html, config, true).html.replace(/<a href=\"[^\"]*\">[\\s\\S]*?<\\/a>/gi, ''));\nif (siteRefs.length) issues.push('・自サイトの他の記事への言及が ' + siteRefs.length + ' 箇所あります（' + siteRefs.slice(0, 5).join('、') + '）。存在しない記事を指すので、削除してください');\nvar urlTexts = urlsIn(html);\nif (urlTexts.length) issues.push('・本文に URL の文字列が ' + urlTexts.length + ' 個あります（' + urlTexts.slice(0, 3).join('、') + '）。実在を確かめていない URL なので、削除してください');\nif (issues.length > 0 && attempt < 2) {\n  return [{ json: Object.assign({}, config, { p4Retry: true, p4QualityFeedback: issues.join(NL), p4PrevHtml: html, p4PrevIssues: issues }) }];\n}\n// Keep the better attempt: fewer gate issues wins, ties go to the longer article\nvar selected = 'attempt' + attempt;\nif (config.p4PrevHtml) {\n  var prevIssues = config.p4PrevIssues || [];\n  if (prevIssues.length < issues.length || (prevIssues.length === issues.length && Math.abs(plainLen(config.p4PrevHtml) - 5500) < Math.abs(plainLen(html) - 5500))) {\n    html = config.p4PrevHtml; issues = prevIssues; selected = 'attempt' + (attempt - 1);\n  }\n}\ndelete config.p4PrevHtml;\ndelete config.p4PrevIssues;\n// 2 回呼んでも自サイトの他の記事への言及が残ったら、記事として採用しない（存在しない記事を指すため。PR #85 レビュー B1）。\n// 文の一部なので機械では消さず、ここで止めて WordPress に投稿しない。\nvar remainingRefs = siteRefsIn(filterArticleLinks(html, config, true).html.replace(/<a href=\"[^\"]*\">[\\s\\S]*?<\\/a>/gi, ''));\nif (remainingRefs.length) {\n  throw new Error('SHAMAN_RUN_NG: P4 を ' + attempt + ' 回呼んでも、自サイトの他の記事への言及が ' + remainingRefs.length + ' 箇所残っています（' + remainingRefs.slice(0, 5).join('、') + '）。存在しない記事を指すので、この記事は投稿しません');\n}\nvar filtered = filterArticleLinks(html, config, true);\nvar p4LinksRemoved = filtered.removed; html = filtered.html;\nvar p4UrlsRemoved = urlsIn(html).length;\nhtml = stripUrls(html);\ndelete config[\"htmlContent\"];\ndelete config[\"outlineText\"];\ndelete config[\"researchText\"];\nreturn [{ json: { ...config, articleHtml: html, p4Retry: false, p4Selected: selected, p4QualityIssues: issues.length ? issues.join(NL) : null, p4LinksRemoved: p4LinksRemoved, p4UrlsRemoved: p4UrlsRemoved } }];\n}\nasync function f_Parse_Meta___Extract_Title($input, $) {\nvar response = $input.first().json;\nvar config = $('Build P5 Request').first().json;\nif (!response.candidates || !response.candidates[0] || !response.candidates[0].content || !response.candidates[0].content.parts) throw new Error(\"Gemini error: \" + JSON.stringify(response).substring(0,500));\nvar parts = response.candidates[0].content.parts;\nvar metaText = '';\nfor (var i = 0; i < parts.length; i++) { if (parts[i].text) metaText += parts[i].text; }\nmetaText = metaText.trim();\n// P5 is asked for a strict 120-140 chars and the model sometimes appends the count, e.g. \"（133文字）\"\nmetaText = metaText.replace(/[\\s\\u3000]*(?:[（(【\\[]\\s*(?:文字数\\s*[:：]\\s*\\d{2,4}\\s*(?:文字|字)?|\\d{2,4}\\s*(?:文字|字))\\s*[）)】\\]]|\\d{2,4}\\s*(?:文字|字))[\\s\\u3000]*$/, \"\").trim();\nif (!metaText) throw new Error('Empty meta description');\nvar articleHtml = config.articleHtml || \"\";\n// Title: prefer <h1> (Claude emits the real title there), fall back to first <h2>, then KEYWORD\nvar h1Match = articleHtml.match(/<h1[^>]*>([\\s\\S]*?)<\\/h1>/i);\nvar h2Match = articleHtml.match(/<h2[^>]*>([\\s\\S]*?)<\\/h2>/i);\nvar rawTitle = h1Match ? h1Match[1] : (h2Match ? h2Match[1] : '');\nvar articleTitle = rawTitle ? rawTitle.replace(/<[^>]+>/g,'').trim() : (config.KEYWORD || 'Blog Article');\n// Drop the <h1> from the body so it does not duplicate the WordPress post title\nvar cleanedHtml = articleHtml.replace(/<h1[^>]*>[\\s\\S]*?<\\/h1>\\s*/i, '');\nvar slug = (config.KEYWORD || 'article').toLowerCase().replace(/[\\u3000-\\u9FFF]/g,'').replace(/[^\\w\\s-]/g,'').replace(/\\s+/g,'-').replace(/-+/g,'-').replace(/^-|-$/g,'').substring(0,60);\nif (!slug) slug = 'article-' + Date.now();\nreturn [{ json: { ...config, articleHtml: cleanedHtml, metaDescription: metaText, articleTitle: articleTitle, slug: slug } }];\n}\nasync function f_Parse_Section_Plan($input, $) {\nvar response = $input.first().json;\nvar config = $('Build Section Analysis Request').first().json;\nvar cfg = Object.assign({}, config);\ndelete cfg.requestBody;\ndelete cfg.referenceImages;\nif (response.error) return [{ json: Object.assign({}, cfg, { p6Status: 'section_analysis_error' }) }];\nif (!response.candidates || !response.candidates[0] || !response.candidates[0].content)\n  return [{ json: Object.assign({}, cfg, { p6Status: 'section_analysis_error' }) }];\nvar parts = response.candidates[0].content.parts || [];\nvar text = '';\nfor (var i = 0; i < parts.length; i++) { if (parts[i].text) text += parts[i].text; }\ntext = text.trim();\nvar m = text.match(/^```(?:json)?\\s*([\\s\\S]*?)```\\s*$/i);\nif (m) text = m[1].trim();\nvar parsed;\ntry { parsed = JSON.parse(text); } catch(e) { return [{ json: Object.assign({}, cfg, { p6Status: 'section_parse_error' }) }]; }\nvar sections = (parsed && parsed.sections) ? parsed.sections : [];\nvar complete = sections.filter(function(s) { return s && s.insertionContext && s.imageDescription && s.altText; });\n// insertionContext は、記事に実在する見出し（h2〜h4）でなければ使わない（作られた見出しには画像を入れられない）。\n// 空白の違いだけは同じ見出しとみなす。同じ見出しを 2 回選んだら、最初の 1 つだけを使う。\nfunction norm(t) { return String(t || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/[\\s\\u3000\\u00A0]+/g, ' ').trim(); }\nvar headings = [], hre = /<(h[2-4])\\b[^>]*>([\\s\\S]*?)<\\/\\1>/gi, hm;\nwhile ((hm = hre.exec(config.articleHtml || '')) !== null) headings.push(norm(hm[2]));\nvar used = {};\nvar valid = complete.filter(function(s) {\n  var t = norm(s.insertionContext);\n  if (!t || headings.indexOf(t) === -1 || used[t]) return false;\n  used[t] = true; return true;\n});\ncfg.p6SectionsDropped = complete.length - valid.length;\nif (valid.length < 5) return [{ json: Object.assign({}, cfg, { p6Status: 'insufficient_sections_' + valid.length }) }];\n// min: 5 (guard above), max: 7 (slice below) — keep these thresholds in sync\nreturn valid.slice(0, 7).map(function(s, idx) {\n  // scene is optional structured variable-info; malformed values fall back to imageDescription downstream\n  var scene = (s.scene && typeof s.scene === 'object' && !Array.isArray(s.scene)) ? s.scene : null;\n  return { json: Object.assign({}, cfg, { insertionContext: s.insertionContext, imageDescription: s.imageDescription, altText: s.altText, scene: scene, sectionIndex: idx + 1 }) };\n});\n}\nasync function f_Collect_Generated_Images($input, $) {\nconst items = $input.all();\nvar PROVIDER = \"openai\";\nvar MAX_ATTEMPTS = 3;\nvar reqs = $('Build Image Requests').all();\nvar attempt = reqs.length ? reqs[0].json.p6Attempt : 1;\n// 前の回の結果（作り直しのときだけある）。作り直した節を、今回の結果で置き換える。\nvar prev = [];\nif (attempt > 1) prev = $('P6: Retry Wait').first().json.p6Results || [];\nfunction redact(t) { return String(t).replace(/(key=|Bearer\\s+)[^&\\s\"',}]+/gi, '$1***').substring(0, 300); }\nfunction imageOf(body) {\n  if (PROVIDER === 'gemini') {\n    var parts = (body && body.candidates && body.candidates[0] && body.candidates[0].content && body.candidates[0].content.parts) || [];\n    var p = parts.find(function(x) { return x.inlineData && x.inlineData.data; });\n    return p ? { b64: p.inlineData.data, mime: p.inlineData.mimeType || 'image/png' } : null;\n  }\n  var b = body && body.data && body.data[0] && body.data[0].b64_json;\n  return b ? { b64: b, mime: 'image/jpeg' } : null;\n}\nvar fresh = reqs.map(function(req, i) {\n  var section = Object.assign({}, req.json);\n  delete section.requestBody;\n  delete section.imageApiPath;\n  var idx = section.sectionIndex;\n  var res = (items[i] && items[i].json) || {};\n  // 通信エラー（応答なし）は res.error。応答があれば statusCode と body がある。\n  var status = res.error ? 0 : Number(res.statusCode || 0);\n  var body = res.body || {};\n  var img = status >= 200 && status < 300 ? imageOf(body) : null;\n  if (img) {\n    var ext = img.mime === 'image/png' ? 'png' : 'jpg';\n    return Object.assign(section, { imageB64: img.b64, imageMime: img.mime, imageFilename: 'article-image-' + idx + '.' + ext, imageIndex: idx });\n  }\n  if (status >= 200 && status < 300) return Object.assign(section, { imageError: 'no_image_section_' + idx, imageIndex: idx });\n  var detail = res.error ? String(res.error.message || res.error) : ('[' + status + ((body.error && body.error.code) ? '/' + body.error.code : '') + '] ' + JSON.stringify(body.error || body));\n  // 429・5xx・通信エラーは作り直す。そのほかの 4xx（moderation_blocked など）は作り直さない。\n  var retryable = status === 0 || status === 429 || status >= 500;\n  var tag = retryable ? 'api_error_section_' : 'policy_or_bad_request_section_';\n  return Object.assign(section, { imageError: tag + idx + ': ' + redact(detail), imageIndex: idx, imageRetryable: retryable && attempt < MAX_ATTEMPTS });\n});\nvar byIndex = {};\nprev.concat(fresh).forEach(function(r) { byIndex[r.sectionIndex] = r; });\nvar results = Object.keys(byIndex).map(Number).sort(function(a, b) { return a - b; }).map(function(k) { return byIndex[k]; });\nvar retry = results.some(function(r) { return r.imageRetryable; });\nreturn [{ json: { p6Results: results, p6Attempt: attempt, p6RetryNeeded: retry ? 'yes' : '' } }];\n}\nasync function f_P6__Images_Ready($input, $) {\nconst items = $input.all();\nvar results = (items[0].json.p6Results || []).map(function(r) { var o = Object.assign({}, r); delete o.imageRetryable; return o; });\nvar successCount = results.filter(function(r) { return r.imageB64; }).length;\nif (successCount < 5) {\n  results = results.map(function(r) { return Object.assign({}, r, { p6Status: 'insufficient_images_' + successCount }); });\n}\nreturn results.map(function(r) { return { json: r }; });\n}\nasync function f_Build_WP_Post($input, $) {\nconst items = $input.all();\nvar data = items[0].json;\nvar finalHtml = (data.updatedHtml && data.updatedHtml.length > 0) ? data.updatedHtml : data.articleHtml;\nif (!finalHtml || finalHtml.length === 0) throw new Error('No HTML content to publish.');\n\nfunction linkCandidates(data, external) {\n  const site = String(data.siteId || '').toLowerCase();\n  const target = String(data.targetWpPostId || '');\n  function host(url) {\n    const m = /^https?:\\/\\/([a-z0-9.-]+)(?=\\/|[?#]|$)/i.exec(url);\n    return m && !/[\\s<>\"'\\\\\\x00-\\x1f\\x7f]/.test(url) ? m[1].toLowerCase() : '';\n  }\n  const inside = [], outside = [], seen = new Set();\n  function add(list,title,url,internal) {\n    if(typeof url !== 'string' || typeof title !== 'string' || !title.trim()) return;\n    const h = host(url);\n    if(!h || !site || (internal ? h !== site : h === site || h === 'vertexaisearch.cloud.google.com')) return;\n    if(seen.has(url)) return;\n    seen.add(url); list.push({title:title.trim(),url});\n  }\n  for(const a of (Array.isArray(data.arbwArticles) ? data.arbwArticles : [])) {\n    if(a && a.site_id === site && String(a.wp_post_id) !== target) add(inside,a.title,a.url,true);\n  }\n  if(external) {\n    for(const a of (Array.isArray(data.p1Sources && data.p1Sources.sources) ? data.p1Sources.sources : [])) {\n      if(a) add(outside,String(a.title || a.url || ''),a.url,false);\n    }\n    let inSources = false;\n    for(const line of String(data.p1Knowledge || '').split(/\\r?\\n/)) {\n      if(/^##\\s/.test(line)) inSources = /^##\\s+情報源(?:\\s|（|[(]|$)/.test(line);\n      if(!inSources) continue;\n      const urls = line.match(/https?:\\/\\/[^\\s<>\"'）)、。】]+/g) || [];\n      for(const url of urls) add(outside,line.replace(url,'').trim() || url,url,false);\n    }\n  }\n  return {internal:inside, external:outside};\n}\nfunction filterArticleLinks(html,data,external) {\n  const c = linkCandidates(data,external);\n  const inside = new Set(c.internal.map(x=>x.url)), outside = new Set(c.external.map(x=>x.url));\n  let keptInternal=0,keptExternal=0,removed=0;\n  const stack=[];\n  const tags = /<!--[\\s\\S]*?-->|<\\/?[a-zA-Z][\\w:-]*(?=[\\s/>])(?:[^\"'<>]|\"[^\"]*\"|'[^']*')*>/g;\n  const result=String(html||'').replace(tags,tag=>{\n    if(/^<\\/a\\s*>$/i.test(tag)) return stack.pop() ? '</a>' : '';\n    if(!/^<a(?=[\\s/>])/i.test(tag)) return tag;\n    const attrs=tag.slice(2,-1);\n    const hrefs=[];\n    const pattern=/\\s+([^\\s=/>]+)(?:\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>]+)))?/g;\n    let m;\n    while((m=pattern.exec(attrs))) if(m[1].toLowerCase()==='href') hrefs.push((m[2]??m[3]??m[4]??'').replace(/&amp;/g,'&'));\n    const href=hrefs.length===1?hrefs[0]:'';\n    const allowed=stack.length===0 && ((inside.has(href)&&keptInternal<3)||(outside.has(href)&&keptExternal<1));\n    stack.push(allowed);\n    if(!allowed){removed++;return '';}\n    if(inside.has(href)) keptInternal++; else keptExternal++;\n    return '<a href=\"'+href.replace(/&/g,'&amp;')+'\">';\n  });\n  // Do not allow malformed or unterminated anchor markup to reach WordPress.\n  if(stack.length || /<a(?=[\\s/>])(?!(?: href=\"[^\"]*\">))/i.test(result)) throw Error('Malformed anchor markup');\n  return {html:result,internal:keptInternal,external:keptExternal,removed};\n}\nfunction articleStats(html,links) {\n  const plain=html.replace(/<[^>]+>/g,'').replace(/&nbsp;|\\s/g,'');\n  return {characters:Array.from(plain).length,h2:(html.match(/<h2(?=[\\s>])/gi)||[]).length,\n    h3:(html.match(/<h3(?=[\\s>])/gi)||[]).length,h4:(html.match(/<h4(?=[\\s>])/gi)||[]).length,\n    images:(html.match(/<img(?=[\\s>])/gi)||[]).length,internalLinks:links.internal,externalLinks:links.external};\n}\n\nvar checked = filterArticleLinks(finalHtml, data, true); finalHtml = checked.html;\nvar stats = articleStats(finalHtml, checked); stats.linksRemoved = (data.p3LinksRemoved || 0) + (data.p4LinksRemoved || 0) + checked.removed;\nif (data.processType === 'rewrite' && (stats.images < 5 || stats.images > 7)) throw Error('R3 requires 5–7 images before draft creation');\nvar articleTitle = data.articleTitle || data.KEYWORD || 'Blog Article';\nvar slug = data.slug || 'article-' + Date.now();\nvar metaDescription = data.metaDescription || '';\nvar metaKey = data.metaKey || 'st_description';\nvar metaObj = {}; metaObj[metaKey] = metaDescription;\nvar postBody = JSON.stringify({\n  title: articleTitle, content: finalHtml, status: 'draft', slug: slug,\n  meta: metaObj\n});\n// 共通 Basic Auth Credential が SITE_ID に応じて認証値を選ぶ。\nreturn [{ json: { ...data, finalHtml: finalHtml, articleStats: stats, wpPostBody: postBody } }];\n}\nasync function f_WP__Validate_Post_Target($input, $) {\nconst items = $input.all();\nvar DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;\nitems.forEach(function(it) {\n  var target = it.json || {};\n  var id = String(target.siteId || '');\n  if (!DOMAIN.test(id) || target.wpUrl !== 'https://' + id) {\n    throw new Error('WP_SITE_ID_INVALID: SITE_ID と送信先URLの不一致: ' + id);\n  }\n});\nreturn items;\n}\nasync function f_P6__Save_Article($input, $) {\nconst items = $input.all();\nvar data = items[0].json;\nif (data.rowIndex == null) throw new Error('途中保存の行番号がありません');\nvar articleData = {\n  siteId: data.siteId, KEYWORD: data.KEYWORD, OPTION1: data.OPTION1,\n  articleHtml: data.articleHtml, articleTitle: data.articleTitle,\n  metaDescription: data.metaDescription, slug: data.slug,\n  wpUrl: data.wpUrl, AUTHOR: data.AUTHOR, SITENAME: data.SITENAME,\n  BASEURL: data.BASEURL, FIRSTPERSON: data.FIRSTPERSON,\n  IMAGE_TRIGGER: data.IMAGE_TRIGGER, imgFolder: data.imgFolder,\n  arbwArticles: data.arbwArticles, p1Sources: data.p1Sources, p1Knowledge: data.p1Knowledge,\n  p3LinksRemoved: data.p3LinksRemoved, p4LinksRemoved: data.p4LinksRemoved,\n  rowIndex: data.rowIndex, p6Status: data.p6Status,\n  savedAt: new Date().toISOString()\n};\n// 書き込みは P6: Write Draft などの標準ノードが行う。ここでは中身とパスだけを作る。\nvar draftFile = \"__ENV:SHAMAN_DRAFT_DIR__/article_draft_\" + data.rowIndex + '.json';\nreturn [{ json: Object.assign({}, data, { draftFile: draftFile, draftJson: JSON.stringify(articleData, null, 2) }) }];\n}\nasync function f_P6__Upload_Abort($input, $) {\nconst items = $input.all();\nvar data = items[0].json;\nif (data.rowIndex == null) throw new Error('途中保存の行番号がありません');\nvar articleData = {\n  siteId: data.siteId, KEYWORD: data.KEYWORD, OPTION1: data.OPTION1,\n  articleHtml: data.articleHtml, articleTitle: data.articleTitle,\n  metaDescription: data.metaDescription, slug: data.slug,\n  wpUrl: data.wpUrl, AUTHOR: data.AUTHOR, SITENAME: data.SITENAME,\n  BASEURL: data.BASEURL, FIRSTPERSON: data.FIRSTPERSON,\n  IMAGE_TRIGGER: data.IMAGE_TRIGGER, imgFolder: data.imgFolder,\n  arbwArticles: data.arbwArticles, p1Sources: data.p1Sources, p1Knowledge: data.p1Knowledge,\n  p3LinksRemoved: data.p3LinksRemoved, p4LinksRemoved: data.p4LinksRemoved,\n  rowIndex: data.rowIndex, p6Status: 'upload_error',\n  savedAt: new Date().toISOString()\n};\n// 書き込みは P6: Write Draft などの標準ノードが行う。ここでは中身とパスだけを作る。\nvar draftFile = \"__ENV:SHAMAN_DRAFT_DIR__/article_draft_\" + data.rowIndex + '.json';\nvar abortMessage = '[P6] WP image upload failed for \"' + (data.KEYWORD || '?') + '\" | ' + (data.batchUploadError || data.uploadError || 'unknown error');\nreturn [{ json: Object.assign({}, data, { draftFile: draftFile, draftJson: JSON.stringify(articleData, null, 2), abortMessage: abortMessage }) }];\n}\n\nfunction usageRowsOf(items, STEP, STAMP) {\n// API の応答から、使ったトークン数を 1 回 1 行にする（Gemini：usageMetadata、Claude・OpenAI：usage）。\n// 記事の処理は止めない。読めない項目は空にし、読めなかった理由を usage の列に書く。\nvar mv = {}, stamps = [];\n// 呼び直し（P1・P2・P4）と行ごとのループで同じノードが何度も動くので、最後の実行（-1）を明示して読む。\ntry { mv = $('Map Variables').first(0, -1).json || {}; } catch (e) {}\ntry { stamps = $(STAMP).all(0, -1); } catch (e) {}\nfunction n(v) { return typeof v === 'number' && isFinite(v) ? v : ''; }\nreturn items.map(function(it, i) {\n  try { return usageRow(it, i); } catch (e) {\n    return { json: { '日時': new Date().toISOString(), '実行ID': String($execution.id), '工程': STEP,\n                     'usage': '記録できません: ' + String(e && e.message || e).substring(0, 300) } };\n  }\n});\nfunction usageRow(it, i) {\n  var res = it.json || {};\n  var full = Object.prototype.hasOwnProperty.call(res, 'statusCode') && Object.prototype.hasOwnProperty.call(res, 'body');\n  var body = full ? (res.body || {}) : res;\n  var st = (stamps[i] && stamps[i].json) || {};\n  var rb = st.requestBody;\n  if (typeof rb === 'string') { try { rb = JSON.parse(rb); } catch (e) { rb = {}; } }\n  if (!rb || typeof rb !== 'object') rb = {};\n  var row = { '日時': new Date().toISOString(), '実行ID': String($execution.id), 'キューの行': mv.rowIndex,\n    'SITE_ID': mv.siteId || '', 'KEYWORD': mv.KEYWORD || '', '工程': STEP,\n    // リクエストの model を、前の工程から残った geminiModel より先に見る（P6 の OpenAI に P6A の Gemini の名前が\n    // 入っていた。本番の実行 43）。\n    'モデル': String(body.modelVersion || body.model || rb.model || st.geminiModel || st.claudeModel || ''),\n    'HTTPの状態': res.error ? 0 : (full ? res.statusCode : 200),\n    '入力トークン': '', '出力トークン': '', '思考トークン': '', 'キャッシュ読み込みトークン': '', 'キャッシュ作成トークン': '',\n    '合計トークン': '', '所要時間ms': st.apiRequestedAt ? Date.now() - st.apiRequestedAt : '', '停止理由': '', 'usage': '' };\n  var um = body.usageMetadata, u = body.usage;\n  if (um && typeof um === 'object') {\n    row['入力トークン'] = n(um.promptTokenCount);\n    row['出力トークン'] = n(um.candidatesTokenCount);\n    row['思考トークン'] = n(um.thoughtsTokenCount);\n    row['キャッシュ読み込みトークン'] = n(um.cachedContentTokenCount);\n    row['合計トークン'] = n(um.totalTokenCount);\n    row['usage'] = JSON.stringify(um);\n  } else if (u && typeof u === 'object') {\n    row['入力トークン'] = n(u.input_tokens);\n    row['出力トークン'] = n(u.output_tokens);\n    var od = u.output_tokens_details || {};\n    row['思考トークン'] = n(od.thinking_tokens != null ? od.thinking_tokens : od.reasoning_tokens);\n    row['キャッシュ読み込みトークン'] = n(u.cache_read_input_tokens);\n    row['キャッシュ作成トークン'] = n(u.cache_creation_input_tokens);\n    row['合計トークン'] = n(u.total_tokens);\n    row['usage'] = JSON.stringify(u);\n  }\n  var c = body.candidates && body.candidates[0];\n  row['停止理由'] = String(body.stop_reason || (c && c.finishReason) || (res.error ? 'error' : ''));\n  if (res.error) row['usage'] = String(res.error.message || res.error).substring(0, 300);\n  return { json: row };\n}\n}\n\nfunction parseOpenAISearch(data, response) {\n  const prior = data.usageRows || [];\n  const failed = response.error || !response.status;\n  const errorDetail = response.error ? String(response.error.message || response.error.code || response.error).substring(0, 300) : '';\n  const id = response.id;\n  const validId = typeof id === 'string' && /^resp_[A-Za-z0-9_-]+$/.test(id);\n  // One synchronous paid POST; no automatic regeneration.\n  const calls = Array.isArray(response.output) ? response.output.filter(x => x.type === 'web_search_call') : [];\n  const searchCalls = calls.filter(x => x.status === 'completed' && x.action && x.action.type === 'search').length;\n  const rows = prior.concat(usageRowsOf([{json: response}], 'P1', 'LLM: Build').map(r => {\n    const u = response.usage || {};\n    const row = r.json;\n    row['モデル'] = response.model || data.openaiModel || 'gpt-6.2-sol';\n    row['停止理由'] = response.status || row['停止理由'];\n    if (u.input_tokens_details && typeof u.input_tokens_details.cached_tokens === 'number') row['キャッシュ読み込みトークン'] = u.input_tokens_details.cached_tokens;\n    row['usage'] = JSON.stringify({ ...u, response_id: id || null, status: response.status || 'error',\n      web_search_calls: searchCalls, web_search_tool_calls: calls.length, usage_available: !!response.usage, ...(errorDetail ? {error: errorDetail} : {}) });\n    return row;\n  }));\n  try {\n    if (failed || !validId || response.status !== 'completed') throw new Error('P1 OpenAI Web Search: ' + (response.status || 'API error') + ' / ' + (id || 'no response ID') + (errorDetail ? ' / ' + errorDetail : '') + ' (no automatic regeneration)');\n    const sources = {checkedAt: new Date().toISOString(), queries: [], sources: [], supports: [], searchCalls};\n    const seen = new Map();\n    function add(url, title) {\n      if (typeof url !== 'string' || !/^https?:\\/\\/[^/\\s]+/i.test(url)) return null;\n      const host = url.match(/^https?:\\/\\/([^/?#\\s]+)/i)[1];\n      if (/(^|\\.)(site-a\\.example|site-b\\.example)$/i.test(host)) return null;\n      if (!seen.has(url)) {\n        const no = sources.sources.length + 1;\n        seen.set(url, no);\n        sources.sources.push({no, title: String(title || host), url});\n      }\n      return seen.get(url);\n    }\n    for (const c of calls) {\n      if (c.status !== 'completed') continue;\n      const a = c.action || {};\n      const q = a.queries || a.query;\n      if (Array.isArray(q)) sources.queries.push(...q.filter(x => typeof x === 'string'));\n      else if (typeof q === 'string') sources.queries.push(q);\n      for (const s of a.sources || []) if (s) add(s.url, s.title);\n    }\n    const blocks = response.output.filter(x => x.type === 'message' && x.role === 'assistant').flatMap(x => x.content || []).filter(x => x.type === 'output_text');\n    let cited = 0;\n    for (const b of blocks) for (const a of b.annotations || []) {\n      if (a.type !== 'url_citation') continue;\n      const no = seen.get(a.url);\n      if (no) { cited++; sources.supports.push({sources: [no], startIndex: a.start_index, endIndex: a.end_index}); }\n    }\n    if (!searchCalls || !sources.sources.length || !cited) throw new Error('P1 OpenAI Web Search: search or citations missing (no automatic regeneration)');\n    const researchText = blocks.map(b => b.text || '').join('\\n').trim();\n    const required = ['メインキーワードと検索意図', '関連キーワード', '記事に使える具体的な事実', '数値・製品仕様・固有名詞', '確認できなかった情報'];\n    const headings = [...researchText.matchAll(/^##[ \\t]+(.+?)[ \\t]*$/gm)].map(m => m[1].trim());\n    if (headings.length !== required.length || required.some((h, i) => h !== headings[i])) throw new Error('P1 OpenAI Web Search: five required headings missing or out of order');\n    const gaps = researchText.split(/^##[ \\t]+確認できなかった情報[ \\t]*$/m)[1].trim();\n    const hasGaps = gaps && !/^[\\s*・-]*(なし|特になし|ありません)[。．.]?\\s*$/.test(gaps);\n    // Preserve original report and source URLs internally; pass only site names downstream.\n    function withoutUrls(s) {\n      return s.replace(/\\[([^\\]\\n]+)\\]\\(\\s*(?:https?:\\/\\/|www\\.)[^\\n)]*\\)/gi, '$1')\n        .replace(/(?:https?:\\/\\/|www\\.)[^\\s<>\"'「」『』【】、。）（]+/gi, '');\n    }\n    const sourceNote = '\\n\\n## 情報源（確認日 ' + sources.checkedAt.substring(0,10) + '）\\n' +\n      sources.sources.map(s => '- [' + s.no + '] ' + (withoutUrls(s.title).trim() || s.url.match(/^https?:\\/\\/([^/?#\\s]+)/i)[1])).join('\\n');\n    const knowledge = withoutUrls(researchText) + sourceNote;\n    return [{json: {...data, p1Retry: false, p1Knowledge: knowledge,\n      researchText, p1Sources: sources, p1ResearchStatus: hasGaps ? 'P1: 検索で確認できなかった情報があります（追加の調査が必要）' : null,\n      p1ResearchGaps: hasGaps ? gaps : '', p1SourceFormat: 'OpenAI web_search_call.action.sources / url_citation',\n      p1ElapsedMs: Date.now()-data.p1SearchStartedAt, usageRows: rows, route: 'build', llmStep: 'P2'}}];\n  } catch (e) {\n    return [{json: {...__fail(data, e).json, usageRows: rows}}];\n  }\n}\nasync function preparePost(list) {\n  const built = await f_Build_WP_Post.call(this, __input(list), __ref);\n  const checked = await f_WP__Validate_Post_Target.call(this, __input(built), __ref);\n  return checked.map(it => {\n    const d = it.json;\n    if (!d.r3External) return it;\n    if (!['new', 'rewrite'].includes(d.processType)) throw new Error('R3_INVALID_PROCESS_TYPE');\n    if (d.processType === 'rewrite' && (!Number.isSafeInteger(d.targetWpPostId) || d.targetWpPostId <= 0)) throw new Error('R3_INVALID_TARGET');\n    return { json: Object.assign({}, d, { r3Lookup: d.processType === 'rewrite' }) };\n  });\n}\nasync function saveDraft(list, abort) {\n  if (list[0].json.r3External) {\n    const d = list[0].json;\n    return [__fail(d, 'R3_IMAGE_FAILED: ' + (d.batchUploadError || d.p6Status || 'unknown'))];\n  }\n  const out = await (abort ? f_P6__Upload_Abort : f_P6__Save_Article).call(this, __input(list), __ref);\n  return out.map(it => ({ json: Object.assign({}, it.json, { route: 'saveDraft', draftAbort: abort }) }));\n}\nconst PARSE = { P1: f_Parse_Research, P2: f_Parse_Outline, P3: f_Parse_Content, P4: f_Parse_Strengthened, P5: f_Parse_Meta___Extract_Title, P6A: f_Parse_Section_Plan, P6: f_Collect_Generated_Images };\nconst built = $('LLM: Build').all(0, -1);\nconst data = built[0].json;\nconst step = data.llmStep;\nif (step === 'P1' && data.p1OpenAI) return parseOpenAISearch(data, items[0].json);\n// この回の API の応答（HTTP ノードの出力）。使用量は、Parse が失敗しても残す。\nconst rows = (data.usageRows || []).concat(usageRowsOf(items, step, 'LLM: Build').map(r => data.r3External ? Object.assign({}, r.json, { 'キューの行': data.requestId, 'SITE_ID': data.siteId, 'KEYWORD': data.KEYWORD }) : r.json));\nfunction next(list, extra) {\n  return list.map(it => ({ json: Object.assign({}, it.json, { usageRows: rows }, extra), binary: it.binary }));\n}\ntry {\n  let out = await PARSE[step].call(this, __input(items), __ref);\n  const first = out[0].json;\n  if (step === 'P1') return next(out, { llmStep: first.p1Retry ? 'P1' : 'P2', route: 'build' });\n  if (data.r3External && step === 'P2' && first.p2Retry) throw new Error('R3_P2_QUALITY_GATE: ' + first.p2QualityFeedback);\n  if (step === 'P2') return next(out, { llmStep: first.p2Retry ? 'P2' : 'P3', needsLinkCandidates: !first.p2Retry, route: 'build' });\nfunction articleStats(html,links) {\n  const plain=html.replace(/<[^>]+>/g,'').replace(/&nbsp;|\\s/g,'');\n  return {characters:Array.from(plain).length,h2:(html.match(/<h2(?=[\\s>])/gi)||[]).length,\n    h3:(html.match(/<h3(?=[\\s>])/gi)||[]).length,h4:(html.match(/<h4(?=[\\s>])/gi)||[]).length,\n    images:(html.match(/<img(?=[\\s>])/gi)||[]).length,internalLinks:links.internal,externalLinks:links.external};\n}\n  if (step === 'P3') {\n    // Preserve the legacy rewrite path. New articles use the same body statistics as WP posting.\n    const articleHtml = first.htmlContent || '';\n    const bodyHtml = articleHtml.replace(/<h1[^>]*>[\\s\\S]*?<\\/h1>\\s*/i, '');\n    const p3Characters = articleStats(bodyHtml, {internal: 0, external: 0}).characters;\n    if (data.processType === 'rewrite' || p3Characters < 5000) return next(out, { llmStep: 'P4', route: 'build', p3Characters });\n    return next(out, { llmStep: 'P5', route: 'build', articleHtml, p3Characters, p4QualityIssues: null });\n  }\n  if (step === 'P4' && data.r3External) {\n    if (first.p4Retry || first.p4QualityIssues) throw new Error('R3_P4_QUALITY_GATE: ' + (first.p4QualityFeedback || first.p4QualityIssues));\n    return next(out, { llmStep: 'P5', route: 'build' });\n  }\n  if (step === 'P4') return next(out, { llmStep: first.p4Retry ? 'P4' : 'P5', route: 'build' });\n  if (step === 'P5') {\n    if (first.IMAGE_TRIGGER === 'TRUE') return next(out, { route: 'refs' });\n    return next(await preparePost.call(this, next(out, {})), { route: 'post' });\n  }\n  if (step === 'P6A') {\n    // 節の計画に失敗したら、本番と同じく途中保存して「画像エラー」にする（P6: Plan Error? → P6: Error Gate?）。\n    if (first.p6Status) return next(await saveDraft.call(this, next(out, {}), false), {});\n    return next(out, { llmStep: 'P6', route: 'build' });\n  }\n  // P6：作り直す節があれば待ってから作り直す（P6: Retry Images? → P6: Retry Wait）。\n  if (first.p6RetryNeeded) return next(out, { llmStep: 'P6', route: 'wait' });\n  out = await f_P6__Images_Ready.call(this, __input(out), __ref);\n  // 本番の P6: Error Gate? と同じく item ごとに分ける：p6Status のある item は途中保存へ、ほかはアップロードへ。\n  const failed = out.filter(it => it.json.p6Status), ready = out.filter(it => !it.json.p6Status);\n  if (failed.length) return next(await saveDraft.call(this, next(failed, {}), false), {});\n  return next(ready, { route: 'upload' });\n} catch (e) {\n  const f = __fail(data, e);\n  f.json.usageRows = rows;\n  return [f];\n}\n})();\nif (__shamanOut == null || (Array.isArray(__shamanOut) && __shamanOut.length === 0)) {\n  throw new Error(\"SHAMAN_RUN_NG: 「LLM: Parse」の出力が 0 件です（ここで止まるので、実行を Error にする）\");\n}\nreturn __shamanOut;"
+      },
+      "id": "00000091-0000-4000-a000-000000000091",
+      "name": "LLM: Parse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 10,
+        "unit": "seconds"
+      },
+      "id": "00000092-0000-4000-a000-000000000092",
+      "name": "LLM: Wait",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2400,
+        400
+      ],
+      "webhookId": "shaman-lean-p6-retry-wait"
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "fileFolder",
+        "operation": "search",
+        "searchMethod": "query",
+        "queryString": "=(('REPLACE_WITH_DRIVE_FOLDER_ID' in parents and name = '{{ $json.imgFolder }}' and mimeType = 'application/vnd.google-apps.folder') or ('{{ $json.imgFolderId }}' in parents and (mimeType = 'image/jpeg' or mimeType = 'image/png' or mimeType = 'image/webp'))) and trashed = false",
+        "limit": 17,
+        "filter": {},
+        "options": {
+          "fields": [
+            "id",
+            "name",
+            "mimeType"
+          ]
+        }
+      },
+      "id": "00000093-0000-4000-a000-000000000093",
+      "name": "P6: List Reference Images",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2100,
+        600
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "__ENV:SHAMAN_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google / Sheets"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "file",
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.id }}",
+          "mode": "id"
+        },
+        "options": {
+          "binaryPropertyName": "data"
+        }
+      },
+      "id": "00000094-0000-4000-a000-000000000094",
+      "name": "P6: Download Reference Images",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2300,
+        600
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "__ENV:SHAMAN_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google / Sheets"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// SHAMAN_NO_SILENT_STOP：出力が 0 件なら例外にする（n8n が黙って止まり、Succeeded になるのを防ぐ）\nconst __shamanOut = await (async () => {\nconst items = $input.all();\nif ($prevNode.name === \"Draft From File\") {\n// BEGIN original Draft: Load\nconst items = $input.all();\n\n// 本番の各工程のコードを、そのまま関数として呼ぶための準備。\n// $input と $ を引数で差し替える。本番のノード名で読むと、このコピーで同じ役目をするノードを読む（__NODE_MAP）。\nconst __NODE_MAP = {\"Build P1 Request\": [\"LLM: Build\", 0], \"Build P2 Request\": [\"LLM: Build\", 0], \"Build P3 Request\": [\"LLM: Build\", 0], \"Build P4 Request\": [\"LLM: Build\", 0], \"Build P5 Request\": [\"LLM: Build\", 0], \"Build Section Analysis Request\": [\"LLM: Build\", 0], \"Build Image Requests\": [\"LLM: Build\", 0], \"P6: Retry Wait\": [\"LLM: Wait\", 0], \"P6: Images Ready\": [\"LLM: Parse\", 0], \"Read Reference Images\": [\"P6: References\", 0], \"Build WP Post\": [\"Route\", 9]};\nfunction __input(list) {\n  return { all: () => list, first: () => list[0], last: () => list[list.length - 1], item: list[0] };\n}\nfunction __ref(name) {\n  const m = __NODE_MAP[name];\n  if (!m) return $(name);\n  const node = $(m[0]), out = m[1];\n  return {\n    get isExecuted() { return node.isExecuted; },\n    first: (o, r) => node.first(out, r === undefined ? -1 : r),\n    all: (o, r) => node.all(out, r === undefined ? -1 : r),\n  };\n}\nfunction __fail(data, e) {\n  const msg = String((e && e.message) || e);\n  return { json: Object.assign({}, data, { route: 'fail', fatalError: msg }) };\n}\n\nasync function f_Load_Saved_Article($input, $) {\nconst items = $input.all();\nvar data = $('Map Variables').first().json;\nvar text = items[0] && items[0].json && items[0].json.data;\nif (typeof text !== 'string' || !text) throw new Error('途中保存の中身が空です');\nvar articleData;\ntry { articleData = JSON.parse(text); } catch (e) { throw new Error('途中保存を JSON として読めません'); }\n// 下書きは行番号で探すので、別の行の古い下書きを使わないよう SITE_ID・KEYWORD を照合する（計画書 C-7）。\nif (String(articleData.siteId || '') !== String(data.siteId || '')\n    || String(articleData.KEYWORD || '').trim() !== String(data.KEYWORD || '').trim()) {\n  throw new Error('途中保存の SITE_ID・KEYWORD が行と一致しません');\n}\nreturn [{ json: Object.assign({}, data, articleData, {\n  imageRetryCount: 0, p6Status: null, imageRetryNeeded: false, IMAGE_TRIGGER: 'TRUE'\n}) }];\n}\nasync function f_Draft_Unusable($input, $) {\nconst items = $input.all();\n// 途中保存が使えない。画像だけの再開はできないので、STATUS を「エラー」にして書き戻す（「処理中」のまま残さない）。\nvar data = $('Map Variables').first().json;\nvar reason = (items[0] && items[0].json && (items[0].json.error && (items[0].json.error.message || items[0].json.error))) || '不明';\nreturn [{ json: Object.assign({}, data, {\n  p6Status: 'draft_load_error', wpPostId: null, wpPostLink: null,\n  wpError: '途中保存を使えません: ' + String(reason).substring(0, 300) + '（STATUS を「待機中」にすると最初から作り直す）'\n}) }];\n}\n\nlet out;\ntry {\n  if (items[0] && items[0].json && items[0].json.error) throw new Error(String(items[0].json.error.message || items[0].json.error));\n  out = await f_Load_Saved_Article.call(this, __input(items), __ref);\n  return out.map(it => ({ json: Object.assign({}, it.json, { route: 'refs' }) }));\n} catch (e) {\n  out = await f_Draft_Unusable.call(this, __input([{ json: { error: { message: String((e && e.message) || e) } } }]), __ref);\n  return out.map(it => ({ json: Object.assign({}, it.json, { route: 'finish' }) }));\n}\n// END original Draft: Load\n}\n{\n// BEGIN original P6: References\nconst items = $input.all();\nconst MIMES = [\"image/jpeg\", \"image/png\", \"image/webp\"];\nconst FILE_KEYS = ['id', 'name', 'mimeType', 'route'];\nfunction articleOf(json) { const d = Object.assign({}, json); FILE_KEYS.forEach(k => delete d[k]); return d; }\nconst from = $prevNode.name;\nconst via = from === 'P6: List Reference Images' ? $('Route').all(6, -1)  : from === 'P6: Download Reference Images' ? $('Route').all(7, -1) : items;\nif (!via.length) throw new Error('SHAMAN_RUN_NG: P6: References に記事のデータが届いていません（' + from + ' から）');\nconst data = articleOf(via[0].json);\nconst FOLDER_MIME = \"application/vnd.google-apps.folder\";\nfunction toP6A(referenceImages, note) {\n  return [{ json: Object.assign({}, data, { referenceImages: referenceImages, imageReferenceNote: note, llmStep: 'P6A', route: 'build' }) }];\n}\nfunction fail(msg) {\n  return [{ json: Object.assign({}, data, { route: 'fail', fatalError: msg }) }];\n}\nif (from === 'Route') {\n  if (!data.imgFolderId) return toP6A([], '参照画像なし（フォルダ無し）');\n  return [{ json: Object.assign({}, data, { route: 'list' }) }];\n}\nif (from === 'P6: List Reference Images') {\n  const error = items.find(it => it.json && it.json.error);\n  if (error) return fail('参考画像の一覧を取れません: ' + String(error.json.error.message || error.json.error).substring(0, 300));\n  const listed = items.map(it => it.json || {});\n  if (!listed.some(f => f.id === data.imgFolderId && f.mimeType === FOLDER_MIME)) {\n    return fail('SHAMAN_DRIVE_IMG_ACCESS_LOST: 参考画像のフォルダー（' + data.imgFolder + '）が見えません。共有と config/image_folders.json の ID を確認してください');\n  }\n  const files = listed.filter(f => f.id && MIMES.indexOf(f.mimeType) >= 0);\n  if (files.length === 0) return toP6A([], '参照画像なし（0枚）');\n  return files.map(f => ({ json: Object.assign({}, data, { id: f.id, name: f.name, mimeType: f.mimeType, route: 'download' }) }));\n}\n// ダウンロードに渡した item（記事のデータ＋ファイル）。順番はダウンロードの結果と同じ。\nconst listed = via.map(it => it.json);\nconst referenceImages = [];\nfor (let i = 0; i < items.length; i++) {\n  const bin = items[i].binary && items[i].binary.data;\n  const err = items[i].json && items[i].json.error;\n  if (err || !bin || MIMES.indexOf(bin.mimeType) < 0) {\n    return fail('参考画像のダウンロードに失敗: ' + ((listed[i] && listed[i].name) || ('画像 ' + (i + 1))) + (err ? ' / ' + String(err.message || err).substring(0, 300) : ''));\n  }\n  const buf = await this.helpers.getBinaryDataBuffer(i, 'data');\n  referenceImages.push({ b64: buf.toString('base64'), mime: bin.mimeType, file: bin.fileName || ('ref-' + (i + 1)) });\n}\nif (referenceImages.length !== listed.length) return fail('参考画像のダウンロード結果が ' + referenceImages.length + ' 枚です（一覧は ' + listed.length + ' 枚）');\nconst totalBytes = referenceImages.reduce((n, r) => n + Math.floor(r.b64.length * 3 / 4), 0);\nif (totalBytes > 10485760) {\n  return fail('参考画像の合計が ' + Math.round(totalBytes / 1048576) + 'MB です（上限 10MB）。フォルダー「' + data.imgFolder + '」の画像を減らすか小さくしてください');\n}\nreferenceImages.sort((a, b) => a.file < b.file ? -1 : (a.file > b.file ? 1 : 0));\nreturn toP6A(referenceImages, '');\n// END original P6: References\n}\n})();\nif (__shamanOut == null || (Array.isArray(__shamanOut) && __shamanOut.length === 0)) {\n  throw new Error(\"SHAMAN_RUN_NG: 「P6: References」の出力が 0 件です（ここで止まるので、実行を Error にする）\");\n}\nreturn __shamanOut;"
+      },
+      "id": "00000095-0000-4000-a000-000000000095",
+      "name": "P6: References",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2500,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// SHAMAN_NO_SILENT_STOP：出力が 0 件なら例外にする（n8n が黙って止まり、Succeeded になるのを防ぐ）\nconst __shamanOut = await (async () => {\nconst items = $input.all();\n\n// 本番の各工程のコードを、そのまま関数として呼ぶための準備。\n// $input と $ を引数で差し替える。本番のノード名で読むと、このコピーで同じ役目をするノードを読む（__NODE_MAP）。\nconst __NODE_MAP = {\"Build P1 Request\": [\"LLM: Build\", 0], \"Build P2 Request\": [\"LLM: Build\", 0], \"Build P3 Request\": [\"LLM: Build\", 0], \"Build P4 Request\": [\"LLM: Build\", 0], \"Build P5 Request\": [\"LLM: Build\", 0], \"Build Section Analysis Request\": [\"LLM: Build\", 0], \"Build Image Requests\": [\"LLM: Build\", 0], \"P6: Retry Wait\": [\"LLM: Wait\", 0], \"P6: Images Ready\": [\"LLM: Parse\", 0], \"Read Reference Images\": [\"P6: References\", 0], \"Build WP Post\": [\"Route\", 9]};\nfunction __input(list) {\n  return { all: () => list, first: () => list[0], last: () => list[list.length - 1], item: list[0] };\n}\nfunction __ref(name) {\n  const m = __NODE_MAP[name];\n  if (!m) return $(name);\n  const node = $(m[0]), out = m[1];\n  return {\n    get isExecuted() { return node.isExecuted; },\n    first: (o, r) => node.first(out, r === undefined ? -1 : r),\n    all: (o, r) => node.all(out, r === undefined ? -1 : r),\n  };\n}\nfunction __fail(data, e) {\n  const msg = String((e && e.message) || e);\n  return { json: Object.assign({}, data, { route: 'fail', fatalError: msg }) };\n}\n\nasync function f_WP__Validate_Upload_Target($input, $) {\nconst items = $input.all();\nvar DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;\nitems.forEach(function(it) {\n  var target = it.json || {};\n  var id = String(target.siteId || '');\n  if (!DOMAIN.test(id) || target.wpUrl !== 'https://' + id) {\n    throw new Error('WP_SITE_ID_INVALID: SITE_ID と送信先URLの不一致: ' + id);\n  }\n});\nreturn items;\n}\nasync function f_WP__Prepare_Media($input, $) {\nconst items = $input.all();\n// 画像のある節だけを、バイナリにしてアップロードする。\nvar out = [];\nitems.forEach(function(it) {\n  var img = it.json;\n  if (!img.imageB64) return;\n  var base = Object.assign({}, img);\n  delete base.imageB64;\n  var filename = String(img.imageFilename || ('article-image-' + img.imageIndex + '.png')).replace(/[^a-zA-Z0-9._-]/g, '_');\n  out.push({ json: Object.assign(base, { mediaFilename: filename }), binary: { media: { data: img.imageB64, mimeType: img.imageMime || 'image/png', fileName: filename } } });\n});\nif (out.length === 0) throw new Error('アップロードする画像がありません');\nreturn out;\n}\n\nconst checked = await f_WP__Validate_Upload_Target.call(this, __input(items), __ref);\nreturn await f_WP__Prepare_Media.call(this, __input(checked), __ref);\n})();\nif (__shamanOut == null || (Array.isArray(__shamanOut) && __shamanOut.length === 0)) {\n  throw new Error(\"SHAMAN_RUN_NG: 「WP: Prepare Media」の出力が 0 件です（ここで止まるので、実行を Error にする）\");\n}\nreturn __shamanOut;"
+      },
+      "id": "00000096-0000-4000-a000-000000000096",
+      "name": "WP: Prepare Media",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.wpUrl.replace(/\\/$/, '') + \"/wp-json/wp/v2/media\" }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Disposition",
+              "value": "={{ \"attachment; filename=\\\"\" + $json.mediaFilename + \"\\\"\" }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "media"
+      },
+      "id": "00000097-0000-4000-a000-000000000097",
+      "name": "WP: Upload Media",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2300,
+        800
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "__ENV:SHAMAN_WORDPRESS_MULTISITE_CREDENTIAL_ID__",
+          "name": "SHAMAN / WordPress / MultiSite"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// SHAMAN_NO_SILENT_STOP：出力が 0 件なら例外にする（n8n が黙って止まり、Succeeded になるのを防ぐ）\nconst __shamanOut = await (async () => {\nconst items = $input.all();\n\n// 本番の各工程のコードを、そのまま関数として呼ぶための準備。\n// $input と $ を引数で差し替える。本番のノード名で読むと、このコピーで同じ役目をするノードを読む（__NODE_MAP）。\nconst __NODE_MAP = {\"Build P1 Request\": [\"LLM: Build\", 0], \"Build P2 Request\": [\"LLM: Build\", 0], \"Build P3 Request\": [\"LLM: Build\", 0], \"Build P4 Request\": [\"LLM: Build\", 0], \"Build P5 Request\": [\"LLM: Build\", 0], \"Build Section Analysis Request\": [\"LLM: Build\", 0], \"Build Image Requests\": [\"LLM: Build\", 0], \"P6: Retry Wait\": [\"LLM: Wait\", 0], \"P6: Images Ready\": [\"LLM: Parse\", 0], \"Read Reference Images\": [\"P6: References\", 0], \"Build WP Post\": [\"Route\", 9]};\nfunction __input(list) {\n  return { all: () => list, first: () => list[0], last: () => list[list.length - 1], item: list[0] };\n}\nfunction __ref(name) {\n  const m = __NODE_MAP[name];\n  if (!m) return $(name);\n  const node = $(m[0]), out = m[1];\n  return {\n    get isExecuted() { return node.isExecuted; },\n    first: (o, r) => node.first(out, r === undefined ? -1 : r),\n    all: (o, r) => node.all(out, r === undefined ? -1 : r),\n  };\n}\nfunction __fail(data, e) {\n  const msg = String((e && e.message) || e);\n  return { json: Object.assign({}, data, { route: 'fail', fatalError: msg }) };\n}\n\nasync function f_WP__Collect_Uploads($input, $) {\nconst items = $input.all();\nvar prepared = $('WP: Prepare Media').all();\nvar uploaded = {};\nfor (var i = 0; i < prepared.length; i++) {\n  var idx = prepared[i].json.imageIndex;\n  var res = (items[i] && items[i].json) || {};\n  var status = res.error ? 0 : Number(res.statusCode || 0);\n  var body = res.body || {};\n  if (status >= 200 && status < 300 && body.id) {\n    uploaded[idx] = { mediaId: body.id, mediaUrl: body.source_url || (body.guid && body.guid.rendered) || '' };\n  } else {\n    var detail = res.error ? String(res.error.message || res.error) : (body.message || JSON.stringify(body));\n    uploaded[idx] = { mediaId: null, mediaUrl: '', uploadError: 'upload_failed [index=' + idx + ', status=' + status + ']: ' + String(detail).substring(0, 300) };\n  }\n}\nvar results = $('P6: Images Ready').all().map(function(it) {\n  var base = Object.assign({}, it.json);\n  delete base.imageB64;\n  return Object.assign(base, uploaded[base.imageIndex] || { mediaId: null, mediaUrl: '' });\n});\nvar failedUploads = results.filter(function(r) { return r.uploadError; });\nif (failedUploads.length > 0) {\n  // uploadError format: \"upload_failed [index=N, status=X]: <e.message>\" — update regex below if format changes\n  var firstErrMsg = failedUploads[0].uploadError.replace(/^upload_failed \\[.*?\\]:\\s*/, '').substring(0, 150);\n  var batchUploadError = 'upload_failed_' + failedUploads.length + '_of_' + results.length + ': ' + firstErrMsg;\n  results = results.map(function(r) { return Object.assign({}, r, { batchUploadError: batchUploadError }); });\n}\nreturn results.map(function(r) { return { json: r }; });\n}\nasync function f_Build_Updated_HTML($input, $) {\nconst items = $input.all();\nvar allItems = items;\nif (!allItems || allItems.length === 0) throw new Error('Build Updated HTML: no items received');\n// Use items[0] directly — avoids $() ref returning stale data on loop iterations\nvar baseConfig = items[0].json;\nvar html = baseConfig.articleHtml || \"\";\nvar insertedCount = 0;\n// Normalize: unify full-width/half-width spaces, zero-width chars, NFC\nfunction normalizeStr(s) {\n  return s.normalize('NFC')\n    .replace(/[\\u200B-\\u200D\\uFEFF\\u3000]/g, ' ')\n    .replace(/\\s+/g, ' ').trim();\n}\nfor (var i = 0; i < allItems.length; i++) {\n  var img = allItems[i].json;\n  if (!img.mediaUrl) continue;\n  var altText = (img.altText || 'article image').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;');\n  var cls = img.mediaId ? ' wp-image-' + img.mediaId : '';\n  var safeMediaUrl = (img.mediaUrl || '').replace(/[\"'<>]/g, '');\n  if (!/^https?:\\/\\//i.test(safeMediaUrl)) { safeMediaUrl = ''; }\n  var imgTag = \"\\n<figure class=\\\"wp-block-image size-full\" + cls + \"\\\"><img src=\\\"\" + safeMediaUrl + \"\\\" alt=\\\"\" + altText + \"\\\" loading=\\\"lazy\\\" /></figure>\\n\";\n  var context = (img.insertionContext || '').trim();\n  context = context.replace(/<[^>]+>/g, '').trim();  // strip HTML tags Gemini may include\n  var matched = false;\n  if (context) {\n    var safeContext = context.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\n    var normCtx = normalizeStr(context);\n    var normSafe = normCtx.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\n    var flexSafe = normSafe.replace(/ /g, '[\\\\s\\\\u3000\\\\u00A0]+');\n    // 1. Heading-aware: if the context is a heading, insert the image AFTER the heading block (not inside it)\n    var headPat = '(<(h[1-6])\\\\b[^>]*>(?:(?!</h[1-6]>)[\\\\s\\\\S])*?(?:' + safeContext + '|' + flexSafe + ')(?:(?!</h[1-6]>)[\\\\s\\\\S])*?</\\\\2>)';\n    var headRegex = new RegExp(headPat, 'i');\n    if (headRegex.test(html)) {\n      html = html.replace(headRegex, function(m) { return m + imgTag; });\n      insertedCount++; matched = true;\n    }\n    // 2. Exact text match (context not inside a heading) — insert right after the text\n    if (!matched) {\n      var regex = new RegExp('(' + safeContext + ')', 'i');\n      if (regex.test(html)) {\n        html = html.replace(regex, function(m) { return m + imgTag; });\n        insertedCount++; matched = true;\n      }\n    }\n    // 3. Flex-whitespace text match (full-width/NBSP/any-whitespace)\n    if (!matched) {\n      var flexRegex = new RegExp('(' + flexSafe + ')', 'i');\n      if (flexRegex.test(html)) {\n        html = html.replace(flexRegex, function(m) { return m + imgTag; });\n        insertedCount++; matched = true;\n      }\n    }\n  }\n  // 3. Fallback: append to end — never silently discard an uploaded image\n  if (!matched) { html = html + imgTag; insertedCount++; }\n}\nreturn [{ json: { ...baseConfig, updatedHtml: html, imagesInserted: insertedCount } }];\n}\nasync function f_Build_WP_Post($input, $) {\nconst items = $input.all();\nvar data = items[0].json;\nvar finalHtml = (data.updatedHtml && data.updatedHtml.length > 0) ? data.updatedHtml : data.articleHtml;\nif (!finalHtml || finalHtml.length === 0) throw new Error('No HTML content to publish.');\n\nfunction linkCandidates(data, external) {\n  const site = String(data.siteId || '').toLowerCase();\n  const target = String(data.targetWpPostId || '');\n  function host(url) {\n    const m = /^https?:\\/\\/([a-z0-9.-]+)(?=\\/|[?#]|$)/i.exec(url);\n    return m && !/[\\s<>\"'\\\\\\x00-\\x1f\\x7f]/.test(url) ? m[1].toLowerCase() : '';\n  }\n  const inside = [], outside = [], seen = new Set();\n  function add(list,title,url,internal) {\n    if(typeof url !== 'string' || typeof title !== 'string' || !title.trim()) return;\n    const h = host(url);\n    if(!h || !site || (internal ? h !== site : h === site || h === 'vertexaisearch.cloud.google.com')) return;\n    if(seen.has(url)) return;\n    seen.add(url); list.push({title:title.trim(),url});\n  }\n  for(const a of (Array.isArray(data.arbwArticles) ? data.arbwArticles : [])) {\n    if(a && a.site_id === site && String(a.wp_post_id) !== target) add(inside,a.title,a.url,true);\n  }\n  if(external) {\n    for(const a of (Array.isArray(data.p1Sources && data.p1Sources.sources) ? data.p1Sources.sources : [])) {\n      if(a) add(outside,String(a.title || a.url || ''),a.url,false);\n    }\n    let inSources = false;\n    for(const line of String(data.p1Knowledge || '').split(/\\r?\\n/)) {\n      if(/^##\\s/.test(line)) inSources = /^##\\s+情報源(?:\\s|（|[(]|$)/.test(line);\n      if(!inSources) continue;\n      const urls = line.match(/https?:\\/\\/[^\\s<>\"'）)、。】]+/g) || [];\n      for(const url of urls) add(outside,line.replace(url,'').trim() || url,url,false);\n    }\n  }\n  return {internal:inside, external:outside};\n}\nfunction filterArticleLinks(html,data,external) {\n  const c = linkCandidates(data,external);\n  const inside = new Set(c.internal.map(x=>x.url)), outside = new Set(c.external.map(x=>x.url));\n  let keptInternal=0,keptExternal=0,removed=0;\n  const stack=[];\n  const tags = /<!--[\\s\\S]*?-->|<\\/?[a-zA-Z][\\w:-]*(?=[\\s/>])(?:[^\"'<>]|\"[^\"]*\"|'[^']*')*>/g;\n  const result=String(html||'').replace(tags,tag=>{\n    if(/^<\\/a\\s*>$/i.test(tag)) return stack.pop() ? '</a>' : '';\n    if(!/^<a(?=[\\s/>])/i.test(tag)) return tag;\n    const attrs=tag.slice(2,-1);\n    const hrefs=[];\n    const pattern=/\\s+([^\\s=/>]+)(?:\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>]+)))?/g;\n    let m;\n    while((m=pattern.exec(attrs))) if(m[1].toLowerCase()==='href') hrefs.push((m[2]??m[3]??m[4]??'').replace(/&amp;/g,'&'));\n    const href=hrefs.length===1?hrefs[0]:'';\n    const allowed=stack.length===0 && ((inside.has(href)&&keptInternal<3)||(outside.has(href)&&keptExternal<1));\n    stack.push(allowed);\n    if(!allowed){removed++;return '';}\n    if(inside.has(href)) keptInternal++; else keptExternal++;\n    return '<a href=\"'+href.replace(/&/g,'&amp;')+'\">';\n  });\n  // Do not allow malformed or unterminated anchor markup to reach WordPress.\n  if(stack.length || /<a(?=[\\s/>])(?!(?: href=\"[^\"]*\">))/i.test(result)) throw Error('Malformed anchor markup');\n  return {html:result,internal:keptInternal,external:keptExternal,removed};\n}\nfunction articleStats(html,links) {\n  const plain=html.replace(/<[^>]+>/g,'').replace(/&nbsp;|\\s/g,'');\n  return {characters:Array.from(plain).length,h2:(html.match(/<h2(?=[\\s>])/gi)||[]).length,\n    h3:(html.match(/<h3(?=[\\s>])/gi)||[]).length,h4:(html.match(/<h4(?=[\\s>])/gi)||[]).length,\n    images:(html.match(/<img(?=[\\s>])/gi)||[]).length,internalLinks:links.internal,externalLinks:links.external};\n}\n\nvar checked = filterArticleLinks(finalHtml, data, true); finalHtml = checked.html;\nvar stats = articleStats(finalHtml, checked); stats.linksRemoved = (data.p3LinksRemoved || 0) + (data.p4LinksRemoved || 0) + checked.removed;\nif (data.processType === 'rewrite' && (stats.images < 5 || stats.images > 7)) throw Error('R3 requires 5–7 images before draft creation');\nvar articleTitle = data.articleTitle || data.KEYWORD || 'Blog Article';\nvar slug = data.slug || 'article-' + Date.now();\nvar metaDescription = data.metaDescription || '';\nvar metaKey = data.metaKey || 'st_description';\nvar metaObj = {}; metaObj[metaKey] = metaDescription;\nvar postBody = JSON.stringify({\n  title: articleTitle, content: finalHtml, status: 'draft', slug: slug,\n  meta: metaObj\n});\n// 共通 Basic Auth Credential が SITE_ID に応じて認証値を選ぶ。\nreturn [{ json: { ...data, finalHtml: finalHtml, articleStats: stats, wpPostBody: postBody } }];\n}\nasync function f_WP__Validate_Post_Target($input, $) {\nconst items = $input.all();\nvar DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;\nitems.forEach(function(it) {\n  var target = it.json || {};\n  var id = String(target.siteId || '');\n  if (!DOMAIN.test(id) || target.wpUrl !== 'https://' + id) {\n    throw new Error('WP_SITE_ID_INVALID: SITE_ID と送信先URLの不一致: ' + id);\n  }\n});\nreturn items;\n}\nasync function f_P6__Save_Article($input, $) {\nconst items = $input.all();\nvar data = items[0].json;\nif (data.rowIndex == null) throw new Error('途中保存の行番号がありません');\nvar articleData = {\n  siteId: data.siteId, KEYWORD: data.KEYWORD, OPTION1: data.OPTION1,\n  articleHtml: data.articleHtml, articleTitle: data.articleTitle,\n  metaDescription: data.metaDescription, slug: data.slug,\n  wpUrl: data.wpUrl, AUTHOR: data.AUTHOR, SITENAME: data.SITENAME,\n  BASEURL: data.BASEURL, FIRSTPERSON: data.FIRSTPERSON,\n  IMAGE_TRIGGER: data.IMAGE_TRIGGER, imgFolder: data.imgFolder,\n  arbwArticles: data.arbwArticles, p1Sources: data.p1Sources, p1Knowledge: data.p1Knowledge,\n  p3LinksRemoved: data.p3LinksRemoved, p4LinksRemoved: data.p4LinksRemoved,\n  rowIndex: data.rowIndex, p6Status: data.p6Status,\n  savedAt: new Date().toISOString()\n};\n// 書き込みは P6: Write Draft などの標準ノードが行う。ここでは中身とパスだけを作る。\nvar draftFile = \"__ENV:SHAMAN_DRAFT_DIR__/article_draft_\" + data.rowIndex + '.json';\nreturn [{ json: Object.assign({}, data, { draftFile: draftFile, draftJson: JSON.stringify(articleData, null, 2) }) }];\n}\nasync function f_P6__Upload_Abort($input, $) {\nconst items = $input.all();\nvar data = items[0].json;\nif (data.rowIndex == null) throw new Error('途中保存の行番号がありません');\nvar articleData = {\n  siteId: data.siteId, KEYWORD: data.KEYWORD, OPTION1: data.OPTION1,\n  articleHtml: data.articleHtml, articleTitle: data.articleTitle,\n  metaDescription: data.metaDescription, slug: data.slug,\n  wpUrl: data.wpUrl, AUTHOR: data.AUTHOR, SITENAME: data.SITENAME,\n  BASEURL: data.BASEURL, FIRSTPERSON: data.FIRSTPERSON,\n  IMAGE_TRIGGER: data.IMAGE_TRIGGER, imgFolder: data.imgFolder,\n  arbwArticles: data.arbwArticles, p1Sources: data.p1Sources, p1Knowledge: data.p1Knowledge,\n  p3LinksRemoved: data.p3LinksRemoved, p4LinksRemoved: data.p4LinksRemoved,\n  rowIndex: data.rowIndex, p6Status: 'upload_error',\n  savedAt: new Date().toISOString()\n};\n// 書き込みは P6: Write Draft などの標準ノードが行う。ここでは中身とパスだけを作る。\nvar draftFile = \"__ENV:SHAMAN_DRAFT_DIR__/article_draft_\" + data.rowIndex + '.json';\nvar abortMessage = '[P6] WP image upload failed for \"' + (data.KEYWORD || '?') + '\" | ' + (data.batchUploadError || data.uploadError || 'unknown error');\nreturn [{ json: Object.assign({}, data, { draftFile: draftFile, draftJson: JSON.stringify(articleData, null, 2), abortMessage: abortMessage }) }];\n}\n\nasync function preparePost(list) {\n  const built = await f_Build_WP_Post.call(this, __input(list), __ref);\n  const checked = await f_WP__Validate_Post_Target.call(this, __input(built), __ref);\n  return checked.map(it => {\n    const d = it.json;\n    if (!d.r3External) return it;\n    if (!['new', 'rewrite'].includes(d.processType)) throw new Error('R3_INVALID_PROCESS_TYPE');\n    if (d.processType === 'rewrite' && (!Number.isSafeInteger(d.targetWpPostId) || d.targetWpPostId <= 0)) throw new Error('R3_INVALID_TARGET');\n    return { json: Object.assign({}, d, { r3Lookup: d.processType === 'rewrite' }) };\n  });\n}\nasync function saveDraft(list, abort) {\n  if (list[0].json.r3External) {\n    const d = list[0].json;\n    return [__fail(d, 'R3_IMAGE_FAILED: ' + (d.batchUploadError || d.p6Status || 'unknown'))];\n  }\n  const out = await (abort ? f_P6__Upload_Abort : f_P6__Save_Article).call(this, __input(list), __ref);\n  return out.map(it => ({ json: Object.assign({}, it.json, { route: 'saveDraft', draftAbort: abort }) }));\n}\nconst base = $('LLM: Parse').first(0, -1).json;\ntry {\n  const results = await f_WP__Collect_Uploads.call(this, __input(items), __ref);\n  const keep = { usageRows: base.usageRows };\n  const withRows = results.map(it => ({ json: Object.assign({}, it.json, keep) }));\n  if (results[0].json.batchUploadError) return await saveDraft.call(this, withRows, true);\n  const html = await f_Build_Updated_HTML.call(this, __input(withRows), __ref);\n  const post = await preparePost.call(this, html);\n  return post.map(it => ({ json: Object.assign({}, it.json, keep, { route: 'post' }) }));\n} catch (e) {\n  return [__fail(base, e)];\n}\n})();\nif (__shamanOut == null || (Array.isArray(__shamanOut) && __shamanOut.length === 0)) {\n  throw new Error(\"SHAMAN_RUN_NG: 「WP: Collect」の出力が 0 件です（ここで止まるので、実行を Error にする）\");\n}\nreturn __shamanOut;"
+      },
+      "id": "00000098-0000-4000-a000-000000000098",
+      "name": "WP: Collect",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2500,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "method": "={{ $json.r3Lookup === true ? \"GET\" : \"POST\" }}",
+        "url": "={{ $json.wpUrl.replace(/\\/$/, '') + \"/wp-json/wp/v2/posts\" + ($json.r3Lookup === true ? \"/\" + $json.targetWpPostId : \"\") }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.r3Lookup === true ? '{}' : $json.wpPostBody }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "00000099-0000-4000-a000-000000000099",
+      "name": "WP: Create Post",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2100,
+        1000
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "__ENV:SHAMAN_WORDPRESS_MULTISITE_CREDENTIAL_ID__",
+          "name": "SHAMAN / WordPress / MultiSite"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// SHAMAN_NO_SILENT_STOP：出力が 0 件なら例外にする（n8n が黙って止まり、Succeeded になるのを防ぐ）\nconst __shamanOut = await (async () => {\nconst items = $input.all();\n\n// 本番の各工程のコードを、そのまま関数として呼ぶための準備。\n// $input と $ を引数で差し替える。本番のノード名で読むと、このコピーで同じ役目をするノードを読む（__NODE_MAP）。\nconst __NODE_MAP = {\"Build P1 Request\": [\"LLM: Build\", 0], \"Build P2 Request\": [\"LLM: Build\", 0], \"Build P3 Request\": [\"LLM: Build\", 0], \"Build P4 Request\": [\"LLM: Build\", 0], \"Build P5 Request\": [\"LLM: Build\", 0], \"Build Section Analysis Request\": [\"LLM: Build\", 0], \"Build Image Requests\": [\"LLM: Build\", 0], \"P6: Retry Wait\": [\"LLM: Wait\", 0], \"P6: Images Ready\": [\"LLM: Parse\", 0], \"Read Reference Images\": [\"P6: References\", 0], \"Build WP Post\": [\"Route\", 9]};\nfunction __input(list) {\n  return { all: () => list, first: () => list[0], last: () => list[list.length - 1], item: list[0] };\n}\nfunction __ref(name) {\n  const m = __NODE_MAP[name];\n  if (!m) return $(name);\n  const node = $(m[0]), out = m[1];\n  return {\n    get isExecuted() { return node.isExecuted; },\n    first: (o, r) => node.first(out, r === undefined ? -1 : r),\n    all: (o, r) => node.all(out, r === undefined ? -1 : r),\n  };\n}\nfunction __fail(data, e) {\n  const msg = String((e && e.message) || e);\n  return { json: Object.assign({}, data, { route: 'fail', fatalError: msg }) };\n}\n\nasync function f_Parse_WP_Response($input, $) {\nvar response = $input.first().json;\nvar _ref = $('Build WP Post').first().json;\nvar config = Object.assign({}, _ref); delete config.wpPostBody;\nvar postId = response.id || null;\nvar postLink = response.link || (response.guid && response.guid.rendered) || null;\nvar wpError = postId ? null : ('wp_post_failed: ' + JSON.stringify(response).substring(0, 300));\nif (wpError) console.warn('WP post failed: ' + wpError);\nreturn [{ json: { ...config, wpPostId: postId, wpPostLink: postLink, wpError: wpError } }];\n}\nasync function f_Cleanup($input, $) {\nconst items = $input.all();\nvar mapVars = $('Map Variables').first().json;\nvar rowIndex = mapVars.rowIndex;\nvar data = items[0].json;\nvar excelStatus = data.wpPostId ? '完了' : (data.p6Status === 'image_error' ? '画像エラー' : 'エラー');\nvar completedAt = new Date().toISOString();\n// ── QUALITY算出 ──\nvar finalHtml = data.updatedHtml || data.articleHtml || '';\nvar textLength = finalHtml.replace(/<[^>]+>/g, '').length;\nvar imageCount = (finalHtml.match(/<img /g) || []).length;\nvar textScore = Math.min(textLength / 5500, 1);\nvar imageScore = Math.min(imageCount / 7, 1);\nvar qualityPct = Math.round((textScore * 0.7 + imageScore * 0.3) * 100);\nvar qualityStr = qualityPct + '%（' + textLength + '字/' + imageCount + '枚）' + (data.imageReferenceNote ? ' / ' + data.imageReferenceNote : '');\n// ── エラー内容 ──\nvar errors = [data.p1ResearchStatus, data.p4QualityIssues, data.p6Status, data.uploadError, data.batchUploadError, data.wpError].filter(function(e) { return e; });\nvar errorStr = errors.join('; ');\n// ── キューに書き戻す値（Queue: Check Final → Queue: Update） ──\nif (rowIndex == null) throw new Error('書き戻す行番号がありません');\n// 6 列すべてを送る（DRY_RUN で QUALITY を書かないときも、空として書く）。\nvar values = {\"STATUS\": \"\", \"WP_POST_ID\": \"\", \"QUALITY\": \"\", \"開始日時\": \"\", \"完了日時\": \"\", \"エラー内容\": \"\"};\n// 制御文字を除き、上限で切る。切って残った片方だけのサロゲートも除く。\nfunction writeCell(col, value) {\n  var v = String(value == null ? '' : value).replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f]/g, '');\n  values[col] = v.substring(0, 2000).replace(/[\\ud800-\\udbff](?![\\udc00-\\udfff])|(?<![\\ud800-\\udbff])[\\udc00-\\udfff]/g, '');\n}\nwriteCell('STATUS', excelStatus);\nwriteCell('WP_POST_ID', data.wpPostId ? String(data.wpPostId) : '');\nwriteCell('QUALITY', qualityStr);\nwriteCell('開始日時', data.pipelineStartedAt || '');\nwriteCell('完了日時', completedAt);\nwriteCell('エラー内容', errorStr);\nreturn [{ json: { ...data, cleanup: \"success\", updatedRowIndex: rowIndex, timestamp: completedAt, queueValues: values } }];\n}\n\n// R3: the same authenticated HTTP node reads the original (GET) and creates a separate draft (POST).\n// Never update the original. The most recent Route run is the input for this HTTP response.\nif (items[0] && items[0].json && items[0].json.route === 'finish') {\n  if (items[0].json.r3External) return [__fail(items[0].json, 'R3_UNEXPECTED_FINISH')];\n} else {\n  const d = $('Route').first(9, -1).json;\n  const res = (items[0] && items[0].json) || {};\n  if (d.r3External) {\n    if (d.r3Lookup === true) {\n      if (items.length !== 1 || res.error || res.id !== d.targetWpPostId || res.type !== 'post' || res.status !== 'publish'\n          || !Number.isSafeInteger(res.featured_media) || res.featured_media < 0\n          || !Array.isArray(res.categories) || !res.categories.every(id => Number.isSafeInteger(id) && id > 0)) {\n        return [__fail(d, 'R3_ORIGINAL_POST_INVALID: ' + String(res.code || (res.error && (res.error.message || res.error)) || 'not a published post with valid metadata').slice(0, 300))];\n      }\n      const body = JSON.parse(d.wpPostBody);\n      body.title = '【リライト】元記事ID ' + d.targetWpPostId + ' ' + body.title;\n      body.status = 'draft';\n      body.featured_media = res.featured_media;\n      body.categories = res.categories;\n      return [{ json: Object.assign({}, d, { r3Lookup: false, wpPostBody: JSON.stringify(body), route: 'post' }) }];\n    }\n    const validId = items.length === 1 && !res.error && Number.isSafeInteger(res.id) && res.id > 0\n        && res.id !== d.targetWpPostId && res.type === 'post' && res.status === 'draft';\n    const link = validId && typeof res.link === 'string' && res.link.startsWith(d.wpUrl + '/') ? res.link : null;\n    const result = Object.assign({}, d, { r3PostAttempted: true, wpPostId: validId ? res.id : null, wpPostLink: link });\n    delete result.wpPostBody;\n    if (!validId || !link) return [__fail(result, 'R3_DRAFT_POST_UNCONFIRMED: ' + String(res.code || (res.error && (res.error.message || res.error)) || 'invalid draft response').slice(0, 300))];\n    return [{ json: Object.assign(result, { route: 'externalDone' }) }];\n  }\n  // Normal production transport failures still fail the execution, as before.\n  if (res.error) throw new Error(String(res.error.message || res.error));\n}\nlet data = items;\nif (!(items[0] && items[0].json && items[0].json.route === 'finish')) {\n  data = await f_Parse_WP_Response.call(this, __input(items), __ref);\n  data = data.map(it => ({ json: Object.assign({}, it.json, { usageRows: $('Route').first(9, -1).json.usageRows }) }));\n}\nconst out = await f_Cleanup.call(this, __input(data), __ref);\n// Queue: Update が読む values と、行を探す claimKey（確保のときに書いた開始日時）。\nconst claimKey = $('Map Variables').first(0, -1).json.pipelineStartedAt;\nreturn out.map(it => ({ json: Object.assign({}, it.json, { values: it.json.queueValues, claimKey: claimKey, route: 'queueWrite' }) }));\n})();\nif (__shamanOut == null || (Array.isArray(__shamanOut) && __shamanOut.length === 0)) {\n  throw new Error(\"SHAMAN_RUN_NG: 「Article: Finish」の出力が 0 件です（ここで止まるので、実行を Error にする）\");\n}\nreturn __shamanOut;"
+      },
+      "id": "0000009a-0000-4000-a000-00000000009a",
+      "name": "Article: Finish",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        1000
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "__ENV:SHAMAN_QUEUE_SPREADSHEET_ID__",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "記事キュー",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "STATUS\n【自動】": "={{ $json.values[\"STATUS\"] }}",
+            "WP_POST_ID\n【自動】": "={{ $json.values[\"WP_POST_ID\"] }}",
+            "QUALITY\n【自動】": "={{ $json.values[\"QUALITY\"] }}",
+            "開始日時\n【自動】": "={{ $json.claimKey }}",
+            "完了日時\n【自動】": "={{ $json.values[\"完了日時\"] }}",
+            "エラー内容\n【自動】": "={{ $json.values[\"エラー内容\"] }}"
+          },
+          "matchingColumns": [
+            "開始日時\n【自動】"
+          ],
+          "schema": [
+            {
+              "id": "STATUS\n【自動】",
+              "displayName": "STATUS\n【自動】",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "WP_POST_ID\n【自動】",
+              "displayName": "WP_POST_ID\n【自動】",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "QUALITY\n【自動】",
+              "displayName": "QUALITY\n【自動】",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "開始日時\n【自動】",
+              "displayName": "開始日時\n【自動】",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "完了日時\n【自動】",
+              "displayName": "完了日時\n【自動】",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "エラー内容\n【自動】",
+              "displayName": "エラー内容\n【自動】",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "locationDefine": {
+            "values": {
+              "headerRow": 3,
+              "firstDataRow": 4
+            }
+          }
+        }
+      },
+      "id": "0000009b-0000-4000-a000-00000000009b",
+      "name": "Queue: Update",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2600,
+        1000
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "__ENV:SHAMAN_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google / Sheets"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// SHAMAN_NO_SILENT_STOP：出力が 0 件なら例外にする（n8n が黙って止まり、Succeeded になるのを防ぐ）\nconst __shamanOut = await (async () => {\nconst items = $input.all();\nlet data, fatal = null;\n// Route から来たら失敗（fail、または行き先に無い値の fallback）。Queue: Update から来たら記事の終わり。\nif ($prevNode.name === 'Route') {\n  data = (items[0] && items[0].json) || {};\n  fatal = data.route === 'externalDone' && data.r3External ? null : data.route === 'fail' ? data.fatalError\n    : 'SHAMAN_RUN_NG: Route に行き先「' + String(data.route) + '」がありません';\n} else {\n  const done = $('Article: Finish').first(0, -1).json;\n  data = done;\n  try {\n    await (async () => {\nconst items = $input.all();\n// SHAMAN_SHEETS_UPDATE_CHECK：Queue: Update が 1 行を書き込んだことを確かめる（0 件のまま止まらない）\nvar label = \"「Queue: Update」\";\nvar suffix = ' / WP 投稿 ID: ' + (done.wpPostId || 'なし') + '（STATUS は「処理中」のまま。WordPress を確かめてから手で直す）';\nvar failed = items.filter(function (it) { return it.json && it.json.error; });\nif (failed.length > 0) {\n  var e = failed[0].json.error;\n  throw new Error(('SHAMAN_RUN_NG: ' + label + 'に書き込めません: ' + String((e && e.message) || e)).substring(0, 500) + suffix);\n}\nvar written = items.filter(function (it) { return it.json && Object.keys(it.json).length > 0; });\nif (written.length !== 1) {\n  throw new Error('SHAMAN_RUN_NG: ' + label + 'で書き込めた行が ' + written.length + ' 件です（1 件のはず。row_number の行が見つからない、など）' + suffix);\n}\nreturn written;\n    })();\n  } catch (e) { fatal = String((e && e.message) || e); }\n}\nlet mv = {}; try { mv = $('Map Variables').first(0, -1).json || {}; } catch (e) {}\nconst rows = (data.usageRows || []).slice();\nif (rows.length === 0) {\n  rows.push({ '日時': new Date().toISOString(), '実行ID': String($execution.id), 'キューの行': data.r3External ? data.requestId : mv.rowIndex,\n    'SITE_ID': data.r3External ? data.siteId : (mv.siteId || ''), 'KEYWORD': data.r3External ? data.KEYWORD : (mv.KEYWORD || ''), '工程': '（API の呼び出しなし）' });\n}\nconst summary = Object.assign({}, data);\ndelete summary.usageRows; delete summary.queueValues; delete summary.values;\n// 記録のあと、Run: End が _end を見て、成功なら通知へ、失敗なら実行を止める。\nreturn rows.map((r, i) => ({ json: Object.assign({}, r, i === 0 ? { _end: { fatalError: fatal, summary: summary } } : {}) }));\n})();\nif (__shamanOut == null || (Array.isArray(__shamanOut) && __shamanOut.length === 0)) {\n  throw new Error(\"SHAMAN_RUN_NG: 「Usage: Rows」の出力が 0 件です（ここで止まるので、実行を Error にする）\");\n}\nreturn __shamanOut;"
+      },
+      "id": "0000009d-0000-4000-a000-00000000009d",
+      "name": "Usage: Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2800,
+        1000
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "__ENV:SHAMAN_QUEUE_SPREADSHEET_ID__",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "API使用量",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "日時": "={{ $json[\"日時\"] }}",
+            "実行ID": "={{ $json[\"実行ID\"] }}",
+            "キューの行": "={{ $json[\"キューの行\"] }}",
+            "SITE_ID": "={{ $json[\"SITE_ID\"] }}",
+            "KEYWORD": "={{ $json[\"KEYWORD\"] }}",
+            "工程": "={{ $json[\"工程\"] }}",
+            "モデル": "={{ $json[\"モデル\"] }}",
+            "HTTPの状態": "={{ $json[\"HTTPの状態\"] }}",
+            "入力トークン": "={{ $json[\"入力トークン\"] }}",
+            "出力トークン": "={{ $json[\"出力トークン\"] }}",
+            "思考トークン": "={{ $json[\"思考トークン\"] }}",
+            "キャッシュ読み込みトークン": "={{ $json[\"キャッシュ読み込みトークン\"] }}",
+            "キャッシュ作成トークン": "={{ $json[\"キャッシュ作成トークン\"] }}",
+            "合計トークン": "={{ $json[\"合計トークン\"] }}",
+            "所要時間ms": "={{ $json[\"所要時間ms\"] }}",
+            "停止理由": "={{ $json[\"停止理由\"] }}",
+            "usage": "={{ $json[\"usage\"] }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "日時",
+              "displayName": "日時",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "実行ID",
+              "displayName": "実行ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "キューの行",
+              "displayName": "キューの行",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "SITE_ID",
+              "displayName": "SITE_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "KEYWORD",
+              "displayName": "KEYWORD",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "工程",
+              "displayName": "工程",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "モデル",
+              "displayName": "モデル",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "HTTPの状態",
+              "displayName": "HTTPの状態",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "入力トークン",
+              "displayName": "入力トークン",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "出力トークン",
+              "displayName": "出力トークン",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "思考トークン",
+              "displayName": "思考トークン",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "キャッシュ読み込みトークン",
+              "displayName": "キャッシュ読み込みトークン",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "キャッシュ作成トークン",
+              "displayName": "キャッシュ作成トークン",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "合計トークン",
+              "displayName": "合計トークン",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "所要時間ms",
+              "displayName": "所要時間ms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "停止理由",
+              "displayName": "停止理由",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "usage",
+              "displayName": "usage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "locationDefine": {
+            "values": {
+              "headerRow": 1
+            }
+          }
+        }
+      },
+      "id": "0000009e-0000-4000-a000-00000000009e",
+      "name": "Usage: Write",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3000,
+        1000
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "__ENV:SHAMAN_GOOGLE_SHEETS_CREDENTIAL_ID__",
+          "name": "Google / Sheets"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// SHAMAN_NO_SILENT_STOP：出力が 0 件なら例外にする（n8n が黙って止まり、Succeeded になるのを防ぐ）\nconst __shamanOut = await (async () => {\nconst items = $input.all();\nconst end = $('Usage: Rows').first(0, -1).json._end;\nconst sent = $('Usage: Rows').all(0, -1).length;\n// Usage: Write の結果を確かめる（失敗しても止めずに出力する設定なので、ここで見る）。\nconst failed = items.filter(it => it.json && it.json.error);\nconst written = items.filter(it => it.json && !it.json.error && Object.keys(it.json).length > 0);\nlet usageError = null;\nif (failed.length) {\n  const e = failed[0].json.error;\n  usageError = 'API使用量を書けません: ' + String((e && e.message) || e).substring(0, 300);\n} else if (written.length !== sent) {\n  usageError = 'API使用量の書き込みが ' + written.length + ' 行です（' + sent + ' 行のはず）';\n}\nif (end.summary && end.summary.r3External) {\n  const d = end.summary;\n  const error = [end.fatalError, usageError].filter(Boolean).join(' / ');\n  const draftPostId = Number.isSafeInteger(d.wpPostId) && d.wpPostId > 0 ? d.wpPostId : null;\n  const draftLink = draftPostId && typeof d.wpPostLink === 'string' ? d.wpPostLink : null;\n  const ok = !error && !!draftPostId && !!draftLink;\n  return [{ json: { route: 'externalResult', requestId: d.requestId, executionId: String($execution.id),\n    ok, stage: ok ? 'drafted' : (d.r3PostAttempted || d.r3Lookup ? 'post' : 'generation'), draftPostId, draftLink,\n    quality: draftPostId ? { p4QualityIssues: d.p4QualityIssues || null, articleStats: d.articleStats || null, arbwListStatus: d.arbwListStatus || null } : null,\n    error: ok ? null : (error || 'R3_DRAFT_POST_UNCONFIRMED').slice(0, 2000) } }];\n}\nconst wpId = (end.summary && end.summary.wpPostId) || 'なし';\nif (end.fatalError) {\n  throw new Error((String(end.fatalError) + (usageError ? ' / ' + usageError : '') + ' / WP 投稿 ID: ' + wpId).substring(0, 2000));\n}\n// 記事は終わっている。止めずに、成功の通知に警告として出す（実行データにも使用量の行が残る）。\nif (usageError) usageError += '（WP 投稿 ID: ' + wpId + '。行は実行 ' + $execution.id + ' の Usage: Rows の出力にある）';\nreturn [{ json: Object.assign({}, end.summary, { usageError: usageError, route: 'notify' }) }];\n})();\nif (__shamanOut == null || (Array.isArray(__shamanOut) && __shamanOut.length === 0)) {\n  throw new Error(\"SHAMAN_RUN_NG: 「Run: End」の出力が 0 件です（ここで止まるので、実行を Error にする）\");\n}\nreturn __shamanOut;"
+      },
+      "id": "0000009f-0000-4000-a000-00000000009f",
+      "name": "Run: End",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3200,
+        1000
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "webhook",
+        "operation": "sendLegacy",
+        "content": "={{ ((function(s,u,w,q,r){ var hasErr = !!s || !!u || !!w || !!q || !!r; return (hasErr ? \"⚠️ 記事生成完了（エラーあり）\" : \"✅ 記事生成完了\") + \"\\nタイトル: \" + ($json.articleTitle || $json.KEYWORD || \"不明\") + \"\\nURL: \" + ($json.wpPostLink || \"未設定\") + \"\\nキーワード: \" + ($json.KEYWORD || \"不明\") + ($json.imageReferenceNote ? \"\\n⚠️ \" + $json.imageReferenceNote : \"\") + (s ? \"\\n⚠️ 画像ステータス: \" + s : \"\") + (u ? \"\\n⚠️ アップロードエラー: \" + u : \"\") + (w ? \"\\n⚠️ WordPress: \" + w : \"\") + (q ? \"\\n⚠️ P4品質: \" + q : \"\") + (r ? \"\\n⚠️ \" + r : \"\") + ($json.usageError ? \"\\n⚠️ \" + $json.usageError : \"\"); })($json.p6Status, $json.uploadError, $json.wpError, $json.p4QualityIssues, $json.p1ResearchStatus)).substring(0, 1900) }}",
+        "options": {}
+      },
+      "id": "000000a0-0000-4000-a000-0000000000a0",
+      "name": "Discord: Notify Success",
+      "type": "n8n-nodes-base.discord",
+      "typeVersion": 2,
+      "position": [
+        3400,
+        1000
+      ],
+      "webhookId": "720e9c83-013f-544e-b913-8ddda006b3d0",
+      "credentials": {
+        "discordWebhookApi": {
+          "id": "__ENV:SHAMAN_DISCORD_CREDENTIAL_ID__",
+          "name": "SHAMAN / Discord Webhook"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "fileSelector": "=__ENV:SHAMAN_DRAFT_DIR__/article_draft_{{ $json.rowIndex }}.json",
+        "options": {
+          "dataPropertyName": "data"
+        }
+      },
+      "id": "000000a1-0000-4000-a000-0000000000a1",
+      "name": "Read Draft",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        2100,
+        1200
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "binaryPropertyName": "data",
+        "options": {}
+      },
+      "id": "000000a2-0000-4000-a000-0000000000a2",
+      "name": "Draft From File",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        2300,
+        1200
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "draftJson",
+        "binaryPropertyName": "data",
+        "options": {
+          "encoding": "utf8"
+        }
+      },
+      "id": "000000a3-0000-4000-a000-0000000000a3",
+      "name": "Draft: To File",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        2100,
+        1400
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $('Route').first(11, -1).json.draftFile }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "000000a4-0000-4000-a000-0000000000a4",
+      "name": "Draft: Write",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        2300,
+        1400
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// SHAMAN_NO_SILENT_STOP：出力が 0 件なら例外にする（n8n が黙って止まり、Succeeded になるのを防ぐ）\nconst __shamanOut = await (async () => {\nconst items = $input.all();\nconst data = Object.assign({}, $('Route').first(11, -1).json);\ndelete data.draftJson;\nconst err = items.find(it => it.json && it.json.error);\nconst reason = err ? String(err.json.error.message || err.json.error).substring(0, 300) : '';\nif (data.draftAbort) {\n  const msg = data.abortMessage + (err ? '（途中保存にも失敗: ' + reason + '）' : '（途中保存: ' + data.draftFile + '）');\n  return [{ json: Object.assign(data, { route: 'fail', fatalError: msg }) }];\n}\nif (err) {\n  return [{ json: Object.assign(data, { route: 'finish', p6Status: 'draft_save_error', wpPostId: null, wpPostLink: null,\n    wpError: '画像の生成に失敗し（' + (data.p6Status || '不明') + '）、途中保存にも失敗しました: ' + reason }) }];\n}\nreturn [{ json: Object.assign(data, { route: 'finish', p6Status: 'image_error', articleDraftFile: data.draftFile,\n  wpPostId: null, wpPostLink: null }) }];\n})();\nif (__shamanOut == null || (Array.isArray(__shamanOut) && __shamanOut.length === 0)) {\n  throw new Error(\"SHAMAN_RUN_NG: 「Draft: Saved」の出力が 0 件です（ここで止まるので、実行を Error にする）\");\n}\nreturn __shamanOut;"
+      },
+      "id": "000000a5-0000-4000-a000-0000000000a5",
+      "name": "Draft: Saved",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2500,
+        1400
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "000000a6-0000-4000-a000-0000000000a6",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "webhook",
+        "operation": "sendLegacy",
+        "content": "={{ \"❌ 記事生成エラー\\nワークフロー: \" + ($json.workflow && $json.workflow.name || \"不明\") + \"\\nノード: \" + ($json.execution && $json.execution.lastNodeExecuted || \"不明\") + \"\\nエラー: \" + String($json.execution && $json.execution.error && $json.execution.error.message || \"不明\").replace(/(key=|Bearer\\s+)[^&\\s\"',}]+/gi, \"$1***\").substring(0, 1500) + \"\\n実行ID: \" + ($json.execution && $json.execution.id || \"不明\") }}",
+        "options": {}
+      },
+      "id": "000000a7-0000-4000-a000-0000000000a7",
+      "name": "Discord: Notify Error",
+      "type": "n8n-nodes-base.discord",
+      "typeVersion": 2,
+      "position": [
+        200,
+        800
+      ],
+      "webhookId": "139294bb-aeaa-5066-b1aa-9591297f59bc",
+      "credentials": {
+        "discordWebhookApi": {
+          "id": "__ENV:SHAMAN_DISCORD_CREDENTIAL_ID__",
+          "name": "SHAMAN / Discord Webhook"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "00000300-0000-4000-a000-000000000300",
+      "name": "R3: Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        100
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Queue: Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Schedule": {
+      "main": [
+        [
+          {
+            "node": "Queue: Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue: Read": {
+      "main": [
+        [
+          {
+            "node": "Sites: Read Registry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sites: Read Registry": {
+      "main": [
+        [
+          {
+            "node": "Queue: Pick",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue: Pick": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily: Idle?": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Queue: Recheck",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue: Recheck": {
+      "main": [
+        [
+          {
+            "node": "Map Variables",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map Variables": {
+      "main": [
+        [
+          {
+            "node": "Queue: Claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue: Claim": {
+      "main": [
+        [
+          {
+            "node": "Queue: Start",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue: Start": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route": {
+      "main": [
+        [
+          {
+            "node": "LLM: Build",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LLM: Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LLM: OpenAI",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LLM: OpenAI Image",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LLM: Wait",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "P6: References",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "P6: List Reference Images",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "P6: Download Reference Images",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WP: Prepare Media",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WP: Create Post",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Draft: To File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Article: Finish",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Usage: Rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Daily: Idle?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Usage: Rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Daily: Idle?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Discord: Notify Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Queue: Update",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ARBW: Article List",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Usage: Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: Build": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ARBW: Article List": {
+      "main": [
+        [
+          {
+            "node": "LLM: Build",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: Gemini": {
+      "main": [
+        [
+          {
+            "node": "LLM: Parse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: OpenAI": {
+      "main": [
+        [
+          {
+            "node": "LLM: Parse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: OpenAI Image": {
+      "main": [
+        [
+          {
+            "node": "LLM: Parse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: Parse": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: Wait": {
+      "main": [
+        [
+          {
+            "node": "LLM: Build",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "P6: List Reference Images": {
+      "main": [
+        [
+          {
+            "node": "P6: References",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "P6: Download Reference Images": {
+      "main": [
+        [
+          {
+            "node": "P6: References",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "P6: References": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WP: Prepare Media": {
+      "main": [
+        [
+          {
+            "node": "WP: Upload Media",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WP: Upload Media": {
+      "main": [
+        [
+          {
+            "node": "WP: Collect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WP: Collect": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WP: Create Post": {
+      "main": [
+        [
+          {
+            "node": "Article: Finish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Article: Finish": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue: Update": {
+      "main": [
+        [
+          {
+            "node": "Usage: Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Usage: Rows": {
+      "main": [
+        [
+          {
+            "node": "Usage: Write",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Usage: Write": {
+      "main": [
+        [
+          {
+            "node": "Run: End",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run: End": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Discord: Notify Success": {
+      "main": [
+        [
+          {
+            "node": "Queue: Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Draft": {
+      "main": [
+        [
+          {
+            "node": "Draft From File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft From File": {
+      "main": [
+        [
+          {
+            "node": "P6: References",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft: To File": {
+      "main": [
+        [
+          {
+            "node": "Draft: Write",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft: Write": {
+      "main": [
+        [
+          {
+            "node": "Draft: Saved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft: Saved": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Discord: Notify Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "R3: Input": {
+      "main": [
+        [
+          {
+            "node": "Sites: Read Registry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "Asia/Tokyo"
+  },
+  "meta": {
+    "instanceId": "c4e229d83a32942a2a030f2eab91ddd6d27c0043e6686616ed608588c9eeb759"
+  },
+  "id": "shaman",
+  "tags": [
+    {
+      "id": "SHAMANwfTag00001",
+      "name": "shaman"
+    }
+  ]
+}

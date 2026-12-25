@@ -1,0 +1,12 @@
+{
+  "site-a.example": {
+    "WP_URL": "https://site-a.example",
+    "SITENAME": "サンプルサイトA",
+    "AUTHOR": "サンプル筆者",
+    "BASEURL": "site-a.example"
+  },
+  "site-b.example": {
+    "WP_URL": "https://site-b.example",
+    "BASEURL": "site-b.example"
+  }
+}
